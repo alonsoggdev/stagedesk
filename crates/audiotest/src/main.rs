@@ -346,10 +346,11 @@ fn main() -> Result<()> {
             if o.channels.is_none() {
                 o.channels = Some(devices::max_channels(o.host.as_deref(), o.device.as_deref(), rate)?);
             }
-            let p = Player::start(&o, vec![], None, Some(secs), true, 0, false)?;
+            let p = Player::start(&o, vec![], None, Some(secs), false, 0, false)?;
             print_info(&p);
-            println!("Suena un tono de 440 Hz en cada canal, {secs} s cada uno (canal 1 primero). Q para salir.");
-            run(p, None, None, true)
+            println!("Suena un tono de 440 Hz en cada canal, {secs} s cada uno (canal 1 primero). Hace una sola pasada y termina; Q para salir antes.");
+            let duration = p.shared.total_frames as f64 / p.shared.sample_rate as f64 + 0.5;
+            run(p, Some(duration), None, true)
         }
         Cmd::Play(a) => {
             if a.files.is_empty() && a.click_bpm.is_none() {

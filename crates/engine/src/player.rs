@@ -401,7 +401,12 @@ impl Player {
         let nch = cfg.channels as usize;
 
         let total = tracks.iter().map(|t| t.frames() as u64).max().unwrap_or(0);
-        let total = if total == 0 { u64::MAX / 4 } else { total };
+        let total = match (total, tone_secs) {
+            // Prueba de tono: una sola pasada por todos los canales.
+            (0, Some(secs)) => (secs * rate as f64) as u64 * nch as u64,
+            (0, None) => u64::MAX / 4,
+            (t, _) => t,
+        };
         let shared = Arc::new(Shared {
             playing: AtomicBool::new(!start_paused),
             looping: AtomicBool::new(looping),
