@@ -11,11 +11,12 @@ use std::time::Instant;
 use crate::devices;
 
 /// Pista en memoria (f32 entrelazado) con su enrutado.
+#[derive(Clone)]
 pub struct Track {
     pub name: String,
     pub sample_rate: u32,
     pub channels: usize,
-    pub data: Vec<f32>,
+    pub data: Arc<Vec<f32>>,
     /// (canal de salida, canal origen A, canal origen B). Si A != B se hace la media.
     routes: Vec<(usize, usize, usize)>,
     pub gain: f32,
@@ -28,6 +29,18 @@ impl Track {
         sample_rate: u32,
         channels: usize,
         data: Vec<f32>,
+        outs: &[usize],
+        gain: f32,
+    ) -> Self {
+        Self::from_arc(name, sample_rate, channels, Arc::new(data), outs, gain)
+    }
+
+    /// Como `new`, pero compartiendo los datos (para cambiar enrutado o ganancia sin recargar).
+    pub fn from_arc(
+        name: impl Into<String>,
+        sample_rate: u32,
+        channels: usize,
+        data: Arc<Vec<f32>>,
         outs: &[usize],
         gain: f32,
     ) -> Self {
@@ -57,6 +70,33 @@ impl Track {
     pub fn max_out(&self) -> usize {
         self.routes.iter().map(|r| r.0).max().unwrap_or(0)
     }
+
+    /// Descarta las salidas que no existen en un dispositivo de `nch` canales.
+    pub fn retain_outs(&mut self, nch: usize) {
+        self.routes.retain(|r| r.0 < nch);
+    }
+}
+
+/// Lo que suena: pistas y clic. Se puede cambiar en caliente con `Player::load_song`.
+#[derive(Clone, Default)]
+pub struct Song {
+    pub tracks: Vec<Track>,
+    pub click: Option<Click>,
+}
+
+impl Song {
+    pub fn new(tracks: Vec<Track>, click: Option<Click>) -> Self {
+        Self { tracks, click }
+    }
+
+    pub fn total_frames(&self) -> u64 {
+        self.tracks.iter().map(|t| t.frames() as u64).max().unwrap_or(0)
+    }
+}
+
+struct Swap {
+    song: Song,
+    keep_pos: bool,
 }
 
 /// Metrónomo generado en el propio motor.
@@ -88,12 +128,37 @@ pub struct Shared {
     pub last_frames: AtomicU32,
     /// Pico por canal desde la última lectura (bits de f32, no negativos).
     pub peaks: Vec<AtomicU32>,
-    pub total_frames: u64,
+    /// Duración de la canción cargada, en fotogramas.
+    pub total_frames: AtomicU64,
+    /// Sube cada vez que el motor adopta una canción nueva.
+    pub song_gen: AtomicU64,
     pub sample_rate: u32,
     pub channels: usize,
 }
 
 impl Shared {
+    fn new(nch: usize, rate: u32, total: u64, playing: bool, looping: bool) -> Self {
+        Shared {
+            playing: AtomicBool::new(playing),
+            looping: AtomicBool::new(looping),
+            click_on: AtomicBool::new(true),
+            seek: AtomicI64::new(-1),
+            pos: AtomicU64::new(0),
+            finished: AtomicBool::new(false),
+            callbacks: AtomicU64::new(0),
+            max_cb_us: AtomicU32::new(0),
+            over_budget: AtomicU32::new(0),
+            late: AtomicU32::new(0),
+            errors: AtomicU32::new(0),
+            last_frames: AtomicU32::new(0),
+            peaks: (0..nch).map(|_| AtomicU32::new(0)).collect(),
+            total_frames: AtomicU64::new(total),
+            song_gen: AtomicU64::new(0),
+            sample_rate: rate,
+            channels: nch,
+        }
+    }
+
     pub fn take_peak(&self, ch: usize) -> f32 {
         f32::from_bits(self.peaks[ch].swap(0, Relaxed))
     }
@@ -127,11 +192,11 @@ pub struct Player {
     _stream: cpal::Stream,
     pub shared: Arc<Shared>,
     pub info: StreamInfo,
+    tx: std::sync::Mutex<rtrb::Producer<Swap>>,
+    garbage: std::sync::Mutex<rtrb::Consumer<Song>>,
 }
 
 struct Mixer {
-    tracks: Vec<Track>,
-    click: Option<Click>,
     /// Segundos por canal para la prueba de tono.
     tone_secs: Option<f64>,
     sh: Arc<Shared>,
@@ -142,6 +207,9 @@ struct Mixer {
     scratch: Vec<f32>,
     last_start: Option<Instant>,
     tone_phase: f32,
+    rx: rtrb::Consumer<Swap>,
+    garbage: rtrb::Producer<Song>,
+    song: Song,
 }
 
 const CHUNK_FRAMES: usize = 1024;
@@ -155,6 +223,7 @@ impl Mixer {
         if frames == 0 {
             return;
         }
+        self.adopt_new_song();
         let budget_us = frames as f64 / self.sr as f64 * 1e6;
         if let Some(prev) = self.last_start {
             let gap = t0.duration_since(prev).as_secs_f64() * 1e6;
@@ -181,6 +250,28 @@ impl Mixer {
             self.sh.over_budget.fetch_add(1, Relaxed);
         }
         self.sh.pos.store(self.pos, Relaxed);
+    }
+
+    /// Cambia de canción sin bloquear ni liberar memoria en el hilo de audio.
+    fn adopt_new_song(&mut self) {
+        while let Ok(sw) = self.rx.pop() {
+            let old = std::mem::replace(&mut self.song, sw.song);
+            if let Err(rtrb::PushError::Full(old)) = self.garbage.push(old) {
+                // Buzón lleno (no debería pasar): mejor fugar memoria que liberar aquí.
+                std::mem::forget(old);
+            }
+            let total = self.song.total_frames();
+            self.total = total;
+            if !sw.keep_pos {
+                self.pos = 0;
+                self.sh.playing.store(false, Relaxed);
+            } else {
+                self.pos = self.pos.min(self.total);
+            }
+            self.sh.finished.store(false, Relaxed);
+            self.sh.total_frames.store(self.total, Relaxed);
+            self.sh.song_gen.fetch_add(1, Relaxed);
+        }
     }
 
     #[inline]
@@ -231,7 +322,7 @@ impl Mixer {
             }
             let p = self.pos;
             let frame = &mut out[f * nch..(f + 1) * nch];
-            for tr in &self.tracks {
+            for tr in &self.song.tracks {
                 if (p as usize) < tr.frames() {
                     let base = p as usize * tr.channels;
                     for &(o, a, b) in &tr.routes {
@@ -244,8 +335,10 @@ impl Mixer {
                     }
                 }
             }
-            if let (Some(c), true) = (self.click, click_on) {
-                frame[c.out] += Self::click_sample(self.sr, &c, p);
+            if let (Some(c), true) = (self.song.click, click_on) {
+                if c.out < nch {
+                    frame[c.out] += Self::click_sample(self.sr, &c, p);
+                }
             }
             if let Some(secs) = self.tone_secs {
                 let seg = (p as f64 / (secs * self.sr as f64)) as usize % nch;
@@ -407,27 +500,13 @@ impl Player {
             (0, None) => u64::MAX / 4,
             (t, _) => t,
         };
-        let shared = Arc::new(Shared {
-            playing: AtomicBool::new(!start_paused),
-            looping: AtomicBool::new(looping),
-            click_on: AtomicBool::new(true),
-            seek: AtomicI64::new(-1),
-            pos: AtomicU64::new(0),
-            finished: AtomicBool::new(false),
-            callbacks: AtomicU64::new(0),
-            max_cb_us: AtomicU32::new(0),
-            over_budget: AtomicU32::new(0),
-            late: AtomicU32::new(0),
-            errors: AtomicU32::new(0),
-            last_frames: AtomicU32::new(0),
-            peaks: (0..nch).map(|_| AtomicU32::new(0)).collect(),
-            total_frames: total,
-            sample_rate: rate,
-            channels: nch,
-        });
+        let shared = Arc::new(Shared::new(nch, rate, total, !start_paused, looping));
+        let (tx, rx) = rtrb::RingBuffer::<Swap>::new(8);
+        let (garbage_tx, garbage_rx) = rtrb::RingBuffer::<Song>::new(16);
         let mixer = Mixer {
-            tracks,
-            click,
+            song: Song::new(tracks, click),
+            rx,
+            garbage: garbage_tx,
             tone_secs,
             sh: shared.clone(),
             pos: 0,
@@ -463,6 +542,136 @@ impl Player {
                 buffer_requested: opts.buffer,
                 buffer_range: range_txt,
             },
+            tx: std::sync::Mutex::new(tx),
+            garbage: std::sync::Mutex::new(garbage_rx),
         })
+    }
+
+    /// Abre el dispositivo en pausa y sin canción, listo para `load_song`.
+    pub fn open(opts: &Options, min_channels: usize) -> Result<Player> {
+        Player::start(opts, vec![], None, None, false, min_channels, true)
+    }
+
+    /// Cambia la canción en caliente. Con `keep_pos` sigue sonando desde el mismo punto;
+    /// si no, vuelve al principio y se pausa. Las salidas que el dispositivo no tiene se descartan.
+    pub fn load_song(&self, mut song: Song, keep_pos: bool) -> Result<()> {
+        let nch = self.shared.channels;
+        for t in &mut song.tracks {
+            t.retain_outs(nch);
+        }
+        if let Some(c) = song.click.as_mut() {
+            if c.out >= nch {
+                song.click = None;
+            }
+        }
+        // Libera aquí (no en el hilo de audio) las canciones que el motor ya ha soltado.
+        if let Ok(mut g) = self.garbage.lock() {
+            while g.pop().is_ok() {}
+        }
+        self.tx
+            .lock()
+            .map_err(|_| anyhow!("Cola de audio bloqueada"))?
+            .push(Swap { song, keep_pos })
+            .map_err(|_| anyhow!("El motor de audio no está respondiendo"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mixer(nch: usize) -> (Mixer, rtrb::Producer<Swap>, rtrb::Consumer<Song>) {
+        let sh = Arc::new(Shared::new(nch, 48_000, 0, true, false));
+        let (tx, rx) = rtrb::RingBuffer::<Swap>::new(8);
+        let (gtx, grx) = rtrb::RingBuffer::<Song>::new(16);
+        let m = Mixer {
+            song: Song::default(),
+            rx,
+            garbage: gtx,
+            tone_secs: None,
+            sh,
+            pos: 0,
+            total: 0,
+            nch,
+            sr: 48_000.0,
+            scratch: vec![0.0; CHUNK_FRAMES * nch],
+            last_start: None,
+            tone_phase: 0.0,
+        };
+        (m, tx, grx)
+    }
+
+    fn song_of(frames: usize, out: usize, value: f32) -> Song {
+        Song::new(vec![Track::new("t", 48_000, 1, vec![value; frames], &[out], 1.0)], None)
+    }
+
+    #[test]
+    fn cambiar_de_cancion_en_caliente() {
+        let (mut m, mut tx, mut garbage) = mixer(4);
+        let mut out = vec![0f32; 100 * 4];
+        tx.push(Swap { song: song_of(1000, 2, 0.5), keep_pos: false }).ok().unwrap();
+        m.process(&mut out);
+        assert_eq!(m.total, 1000);
+        assert_eq!(m.sh.total_frames.load(Relaxed), 1000);
+        assert_eq!(m.sh.song_gen.load(Relaxed), 1);
+        // Tras cargar con keep_pos=false se queda en pausa y al principio: silencio.
+        assert!(!m.sh.playing.load(Relaxed));
+        assert!(out.iter().all(|s| *s == 0.0));
+
+        m.sh.playing.store(true, Relaxed);
+        m.process(&mut out);
+        assert_eq!(out[2], 0.5); // primer fotograma, canal 2
+        assert_eq!(out[0], 0.0);
+        assert_eq!(m.pos, 100);
+
+        // Cambio conservando la posición: sigue sonando donde estaba, con otro enrutado.
+        tx.push(Swap { song: song_of(1000, 3, 0.25), keep_pos: true }).ok().unwrap();
+        m.process(&mut out);
+        assert!(m.sh.playing.load(Relaxed));
+        assert_eq!(out[3], 0.25);
+        assert_eq!(out[2], 0.0);
+        assert_eq!(m.pos, 200);
+        assert_eq!(m.sh.song_gen.load(Relaxed), 2);
+
+        // Las canciones sustituidas vuelven por el buzón, para soltarlas fuera del hilo de audio.
+        assert_eq!(garbage.slots(), 2);
+        assert!(garbage.pop().is_ok());
+    }
+
+    #[test]
+    fn cancion_mas_corta_recoloca_la_posicion_y_cancion_vacia_no_suena() {
+        let (mut m, mut tx, _g) = mixer(2);
+        tx.push(Swap { song: song_of(10_000, 0, 0.5), keep_pos: false }).ok().unwrap();
+        let mut out = vec![0f32; 64 * 2];
+        m.process(&mut out);
+        m.sh.playing.store(true, Relaxed);
+        m.sh.seek.store(9000, Relaxed);
+        m.process(&mut out);
+        tx.push(Swap { song: song_of(500, 0, 0.5), keep_pos: true }).ok().unwrap();
+        m.process(&mut out);
+        assert!(m.pos <= 500);
+        tx.push(Swap { song: Song::default(), keep_pos: false }).ok().unwrap();
+        m.sh.playing.store(true, Relaxed);
+        m.process(&mut out);
+        assert!(out.iter().all(|s| *s == 0.0));
+        assert!(!m.sh.playing.load(Relaxed) || m.sh.finished.load(Relaxed));
+    }
+
+    #[test]
+    fn salida_fuera_de_rango_no_rompe_el_mezclador() {
+        let (mut m, mut tx, _g) = mixer(2);
+        let mut song = song_of(100, 5, 0.5);
+        song.click = Some(Click { bpm: 120.0, out: 9, gain: 1.0, beats_per_bar: 4 });
+        // load_song descartaría estas rutas; aquí comprobamos además la defensa del propio clic.
+        tx.push(Swap { song, keep_pos: false }).ok().unwrap();
+        m.sh.playing.store(false, Relaxed);
+        let mut out = vec![0f32; 64 * 2];
+        m.process(&mut out);
+        m.sh.playing.store(true, Relaxed);
+        for t in &mut m.song.tracks {
+            t.retain_outs(2);
+        }
+        m.process(&mut out);
+        assert!(out.iter().all(|s| *s == 0.0));
     }
 }

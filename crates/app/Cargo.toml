@@ -1,0 +1,16 @@
+[package]
+name = "stagedeck"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "stagedeck"
+path = "src/main.rs"
+
+[dependencies]
+stagedeck-engine = { path = "../engine" }
+stagedeck-project = { path = "../project" }
+anyhow = "1.0.105"
+eframe = "0.37.0"
+rfd = "0.18.0"

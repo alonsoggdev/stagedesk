@@ -33,18 +33,22 @@ jobs:
       - name: Empaquetar (macOS)
         if: runner.os == 'macOS'
         run: |
-          mkdir dist
-          tar czf dist/stagedeck-audiotest-${{ matrix.name }}.tar.gz -C target/release stagedeck-audiotest
+          mkdir -p dist/pkg/StageDeck.app/Contents/MacOS
+          cp target/release/stagedeck dist/pkg/StageDeck.app/Contents/MacOS/stagedeck
+          cp packaging/macos/Info.plist dist/pkg/StageDeck.app/Contents/Info.plist
+          cp target/release/stagedeck-audiotest dist/pkg/
+          tar czf dist/stagedeck-${{ matrix.name }}.tar.gz -C dist/pkg .
+          rm -rf dist/pkg
 
       - name: Empaquetar (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist | Out-Null
-          Compress-Archive -Path target/release/stagedeck-audiotest.exe -DestinationPath dist/stagedeck-audiotest-${{ matrix.name }}.zip
+          Compress-Archive -Path target/release/stagedeck.exe,target/release/stagedeck-audiotest.exe -DestinationPath dist/stagedeck-${{ matrix.name }}.zip
 
       - uses: actions/upload-artifact@v5
         with:
-          name: stagedeck-audiotest-${{ matrix.name }}
+          name: stagedeck-${{ matrix.name }}
           path: dist/*
           retention-days: 14

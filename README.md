@@ -5,32 +5,66 @@ estirado de audio, setlists con transiciones, control por pedal MIDI y control
 completo de una Behringer XR18. Hecho en Rust. Objetivo principal: macOS
 (Apple Silicon). Windows es secundario.
 
-## Estado: fase 1 — motor de audio contra la XR18
+## Estado: fase 2 — banco de canciones y reproducción
 
-Contiene `stagedeck-audiotest`, un programa de línea de comandos para comprobar
-que el motor reproduce varias pistas por las salidas de una interfaz, con
-enrutado y clic, y sin cortes.
+Ya hay una aplicación con ventana, `StageDeck`, además del programa de pruebas de
+la fase 1 (`stagedeck-audiotest`).
 
 ```
 crates/engine     motor de audio (biblioteca)
-crates/audiotest  programa de pruebas (binario)
+crates/project    canciones, secciones y guardado en disco (biblioteca)
+crates/app        aplicación StageDeck (ventana)
+crates/audiotest  programa de pruebas de audio (línea de comandos)
 ```
 
 ## Probar en el Mac sin instalar nada de desarrollo
 
 1. En GitHub: pestaña **Actions**, última ejecución de `build`, sección
-   **Artifacts**, descarga `stagedeck-audiotest-macos-arm64`.
+   **Artifacts**, descarga `stagedeck-macos-arm64`.
 2. Descomprime el zip y luego el `.tar.gz`:
    ```sh
-   tar xzf stagedeck-audiotest-macos-arm64.tar.gz
+   tar xzf stagedeck-macos-arm64.tar.gz
    ```
-3. macOS bloquea los programas descargados sin firmar. Quita la cuarentena:
+   Salen `StageDeck.app` y `stagedeck-audiotest`.
+3. macOS bloquea lo descargado sin firmar. Quita la cuarentena:
    ```sh
+   xattr -cr StageDeck.app
    xattr -d com.apple.quarantine ./stagedeck-audiotest
    ```
-4. Úsalo desde Terminal, en esa carpeta (`./stagedeck-audiotest ...`).
+4. Abre `StageDeck.app` (clic derecho ▸ Abrir la primera vez).
+
+## Pruebas de aceptación de la fase 2
+
+1. **Audio.** Arriba, botón **Audio**: elige «XR18», 48000 Hz. Abajo a la derecha
+   debe aparecer «● XR18 · 18 canales · 48000 Hz» en verde.
+2. **Canción nueva.** Arrastra a la ventana los WAV de una canción (todos a 48 kHz).
+   Se crea la canción con una pista por archivo, cada una en la siguiente salida
+   libre (los estéreo ocupan dos). Cambia salidas, nombres, ganancia y mute.
+3. **Reproducir.** Espacio o ▶. Mira los medidores de la ventana y los retornos USB
+   de la XR18: cada pista debe salir por la salida que le diste. El clic sale por
+   la salida de clic (17 por defecto) y se activa o desactiva con «Clic».
+4. **Secciones y saltos.** Sitúa el cabezal, pulsa «＋ Sección en la posición
+   actual», ponle nombre, «⌖ al compás» la ajusta al compás más cercano; «⏵ Ir» salta
+   a ella. Clic o arrastre sobre la línea de tiempo también salta. «Bucle» repite.
+5. **Dos canciones.** Importa una segunda canción real. Cambia de una a otra en el
+   banco (a la izquierda) sin cerrar el audio.
+6. **Guardar y recuperar.** Cierra la app del todo y ábrela: están las dos canciones,
+   las secciones y el enrutado. El guardado es automático (arriba a la derecha:
+   «✔ guardado»). Ve a ver el archivo en `~/StageDeck/biblioteca.json` (la app
+   guarda ahí una copia `.bak` de la versión anterior).
+7. **Cambios en caliente.** Con la canción sonando, cambia la ganancia o la salida de
+   una pista: el cambio se oye sin corte y sin que salte la posición.
+
+Atajos: Espacio reproducir/pausa, Inicio al principio, `L` bucle, `C` clic, ←/→ ±5 s
+(no funcionan mientras escribes en un campo de texto).
+
+Las rutas de los WAV se guardan relativas a la carpeta de la biblioteca si están
+dentro de ella; si no, absolutas. Si mueves los WAV, aparecen con ⚠ en la lista.
 
 ## Pruebas de aceptación de la fase 1
+
+Siguen siendo válidas con `stagedeck-audiotest`:
+
 
 Conecta la XR18 por USB. En la mesa, comprueba que la frecuencia de muestreo es
 48 kHz.
@@ -83,8 +117,14 @@ cargo build --release
 .\target\release\stagedeck-audiotest.exe devices
 ```
 
-## Limitaciones conocidas de la fase 1
+## Limitaciones conocidas
 
-- Solo WAV (16, 24 y 32 bits). Mono o estéreo. A la frecuencia del dispositivo.
-- Los archivos se cargan enteros en memoria. La lectura en streaming llega en la fase 2.
-- En Windows se usa WASAPI. ASIO queda fuera de esta fase.
+- Solo WAV (8 a 32 bits). Los stems deben estar a la frecuencia del dispositivo
+  (la conversión llegará con el estirado de audio, fase 3).
+- Los archivos se cargan enteros en memoria al elegir la canción (varios GB si son
+  muy largos y con muchas pistas). La lectura en streaming desde disco queda
+  pendiente para cuando haga falta (setlists con cambio sin pausa, fase 5).
+- La rejilla de compases asume que los stems empiezan en el compás 1 con tempo fijo;
+  el tempo variable llega en la fase 3.
+- En Windows se usa WASAPI. ASIO queda fuera por ahora.
+- La interfaz solo se ha probado en Windows (la compilación de Mac se hace en GitHub).

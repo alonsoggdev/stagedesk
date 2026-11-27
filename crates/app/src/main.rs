@@ -1,0 +1,1091 @@
+//! StageDeck — fase 2: banco de canciones y reproducción.
+
+mod loader;
+
+use eframe::egui::{self, Color32, RichText, Sense, Stroke};
+use loader::Wav;
+use stagedeck_engine::{devices, wav as wavio, Click, Options, Player, Song as EngineSong, Track};
+use stagedeck_project::{resolve_path, store_path, Library, Section, Song};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+const AUTOSAVE_AFTER: Duration = Duration::from_millis(1200);
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn data_dir() -> PathBuf {
+    home_dir().join("StageDeck")
+}
+
+fn fmt_time(secs: f64) -> String {
+    let secs = secs.max(0.0);
+    let m = (secs / 60.0) as u64;
+    format!("{}:{:04.1}", m, secs - m as f64 * 60.0)
+}
+
+fn main() -> eframe::Result {
+    let opts = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([900.0, 560.0])
+            .with_title("StageDeck"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "StageDeck",
+        opts,
+        Box::new(|cc| {
+            cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
+            Ok(Box::new(App::new()))
+        }),
+    )
+}
+
+enum TrackState {
+    Ok,
+    Loading,
+    Error(String),
+}
+
+struct App {
+    lib: Library,
+    lib_path: PathBuf,
+    /// Si la biblioteca no se pudo leer, no se guarda encima hasta que el usuario elija un archivo.
+    save_blocked: bool,
+    dirty: bool,
+    last_change: Instant,
+    selected: Option<u64>,
+    confirm_delete: Option<u64>,
+
+    engine: Option<Player>,
+    engine_err: Option<String>,
+    show_audio: bool,
+    device_names: Vec<String>,
+
+    cache: HashMap<PathBuf, Wav>,
+    errors: HashMap<PathBuf, String>,
+    pending: HashSet<PathBuf>,
+    tx: Sender<loader::Done>,
+    rx: Receiver<loader::Done>,
+    /// Hay que reconstruir lo que suena; el valor dice si se conserva la posición.
+    need_sync: Option<bool>,
+
+    looping: bool,
+    meters: Vec<f32>,
+    last_frame: Instant,
+    overview: Option<(u64, Vec<f32>)>,
+    notice: Option<String>,
+}
+
+impl App {
+    fn new() -> Self {
+        let (tx, rx) = channel();
+        let default_path = data_dir().join("biblioteca.json");
+        let lib_path = std::fs::read_to_string(data_dir().join("ultima.txt"))
+            .ok()
+            .map(|t| PathBuf::from(t.trim()))
+            .filter(|p| p.exists())
+            .unwrap_or(default_path);
+        let mut notice = None;
+        let mut save_blocked = false;
+        let lib = if lib_path.exists() {
+            match Library::load(&lib_path) {
+                Ok(l) => l,
+                Err(e) => {
+                    let broken = lib_path.with_extension("json.corrupto");
+                    let _ = std::fs::copy(&lib_path, &broken);
+                    notice = Some(format!(
+                        "No se pudo abrir la biblioteca: {e:#}. Se ha copiado a {} y no se tocará el original. \
+                         Usa Archivo ▸ Abrir… o Guardar como… para continuar.",
+                        broken.display()
+                    ));
+                    save_blocked = true;
+                    Library::default()
+                }
+            }
+        } else {
+            Library::default()
+        };
+        let selected = lib.songs.first().map(|s| s.id);
+        let mut app = App {
+            lib,
+            lib_path,
+            save_blocked,
+            dirty: false,
+            last_change: Instant::now(),
+            selected,
+            confirm_delete: None,
+            engine: None,
+            engine_err: None,
+            show_audio: false,
+            device_names: devices::output_names(None),
+            cache: HashMap::new(),
+            errors: HashMap::new(),
+            pending: HashSet::new(),
+            tx,
+            rx,
+            need_sync: None,
+            looping: false,
+            meters: vec![],
+            last_frame: Instant::now(),
+            overview: None,
+            notice,
+        };
+        app.open_engine();
+        app.need_sync = Some(false);
+        app
+    }
+
+    fn base_dir(&self) -> PathBuf {
+        self.lib_path.parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+
+    fn touch(&mut self) {
+        self.dirty = true;
+        self.last_change = Instant::now();
+    }
+
+    fn open_engine(&mut self) {
+        self.engine = None; // libera el dispositivo antes de reabrirlo
+        self.overview = None;
+        let a = self.lib.audio.clone();
+        let device = (!a.device.is_empty()).then(|| a.device.clone());
+        let channels = match devices::max_channels(None, device.as_deref(), a.rate) {
+            Ok(c) => c,
+            Err(e) => {
+                self.engine_err = Some(format!("{e:#}"));
+                return;
+            }
+        };
+        let o = Options {
+            host: None,
+            device,
+            rate: Some(a.rate),
+            channels: Some(channels),
+            buffer: (a.buffer > 0).then_some(a.buffer),
+        };
+        match Player::open(&o, 0) {
+            Ok(p) => {
+                self.meters = vec![-90.0; p.shared.channels];
+                self.engine = Some(p);
+                self.engine_err = None;
+                self.need_sync = Some(false);
+            }
+            Err(e) => self.engine_err = Some(format!("{e:#}")),
+        }
+    }
+
+    fn save(&mut self) {
+        if self.save_blocked {
+            return;
+        }
+        match self.lib.save(&self.lib_path) {
+            Ok(()) => {
+                self.dirty = false;
+                let _ = std::fs::create_dir_all(data_dir());
+                let _ = std::fs::write(data_dir().join("ultima.txt"), self.lib_path.to_string_lossy().as_bytes());
+            }
+            Err(e) => self.notice = Some(format!("No se pudo guardar: {e:#}")),
+        }
+    }
+
+    fn open_library(&mut self, path: PathBuf) {
+        match Library::load(&path) {
+            Ok(l) => {
+                self.save();
+                self.lib = l;
+                self.lib_path = path;
+                self.save_blocked = false;
+                self.dirty = false;
+                self.selected = self.lib.songs.first().map(|s| s.id);
+                self.cache.clear();
+                self.errors.clear();
+                self.notice = None;
+                let _ = std::fs::create_dir_all(data_dir());
+                let _ = std::fs::write(data_dir().join("ultima.txt"), self.lib_path.to_string_lossy().as_bytes());
+                self.open_engine();
+                self.need_sync = Some(false);
+            }
+            Err(e) => self.notice = Some(format!("{e:#}")),
+        }
+    }
+
+    fn save_as(&mut self, path: PathBuf) {
+        self.lib_path = path;
+        self.save_blocked = false;
+        self.save();
+        // Las rutas relativas dependían de la carpeta anterior: hay que recargar los stems.
+        self.cache.clear();
+        self.errors.clear();
+        self.need_sync = Some(true);
+    }
+
+    fn track_path(&self, stored: &str) -> PathBuf {
+        resolve_path(stored, &self.base_dir())
+    }
+
+    fn track_state(&self, stored: &str) -> TrackState {
+        let p = self.track_path(stored);
+        if let Some(w) = self.cache.get(&p) {
+            let rate = self.engine.as_ref().map(|e| e.shared.sample_rate).unwrap_or(self.lib.audio.rate);
+            if w.rate != rate {
+                return TrackState::Error(format!(
+                    "Está a {} Hz y el motor va a {} Hz. Convierte el archivo (la conversión automática llegará con el estirado de audio).",
+                    w.rate, rate
+                ));
+            }
+            TrackState::Ok
+        } else if let Some(e) = self.errors.get(&p) {
+            TrackState::Error(e.clone())
+        } else {
+            TrackState::Loading
+        }
+    }
+
+    fn poll_loader(&mut self) {
+        while let Ok(done) = self.rx.try_recv() {
+            self.pending.remove(&done.path);
+            match done.result {
+                Ok(w) => {
+                    self.cache.insert(done.path, w);
+                }
+                Err(e) => {
+                    self.errors.insert(done.path, e);
+                }
+            }
+        }
+    }
+
+    /// Lanza la carga de los stems de la canción seleccionada que aún no están en memoria.
+    fn ensure_loaded(&mut self, ctx: &egui::Context) {
+        let Some(song) = self.selected.and_then(|id| self.lib.song(id)) else { return };
+        let mut todo = Vec::new();
+        for t in &song.tracks {
+            let p = resolve_path(&t.path, &self.base_dir());
+            if !self.cache.contains_key(&p) && !self.errors.contains_key(&p) && !self.pending.contains(&p) {
+                todo.push(p);
+            }
+        }
+        if !todo.is_empty() {
+            for p in &todo {
+                self.pending.insert(p.clone());
+            }
+            loader::spawn(todo, self.tx.clone(), ctx.clone());
+        }
+    }
+
+    /// Entrega al motor lo que hay que reproducir ahora.
+    fn sync_engine(&mut self) {
+        let Some(keep_pos) = self.need_sync else { return };
+        if !self.pending.is_empty() {
+            return;
+        }
+        let Some(engine) = self.engine.as_ref() else { return };
+        self.need_sync = None;
+        let rate = engine.shared.sample_rate;
+        let mut song = EngineSong::default();
+        if let Some(s) = self.selected.and_then(|id| self.lib.song(id)) {
+            for t in &s.tracks {
+                let p = resolve_path(&t.path, &self.base_dir());
+                if let Some(w) = self.cache.get(&p) {
+                    if w.rate == rate {
+                        song.tracks.push(Track::from_arc(
+                            t.name.clone(),
+                            w.rate,
+                            w.channels as usize,
+                            w.data.clone(),
+                            &t.outs(),
+                            t.gain_linear(),
+                        ));
+                    }
+                }
+            }
+            song.click = Some(Click {
+                bpm: s.bpm.max(1.0),
+                out: self.lib.audio.click_out.max(1) - 1,
+                gain: self.lib.audio.click_gain,
+                beats_per_bar: s.beats_per_bar.max(1),
+            });
+        }
+        if let Err(e) = engine.load_song(song, keep_pos) {
+            self.notice = Some(format!("{e:#}"));
+        }
+    }
+
+    fn select(&mut self, id: Option<u64>) {
+        if self.selected == id {
+            return;
+        }
+        if let Some(e) = &self.engine {
+            e.shared.playing.store(false, Relaxed);
+        }
+        self.selected = id;
+        self.need_sync = Some(false);
+    }
+
+    fn add_files(&mut self, files: Vec<PathBuf>) {
+        let mut files: Vec<PathBuf> = files
+            .into_iter()
+            .filter(|f| f.extension().map(|e| e.eq_ignore_ascii_case("wav")).unwrap_or(false))
+            .collect();
+        if files.is_empty() {
+            self.notice = Some("Solo se pueden añadir archivos .wav".into());
+            return;
+        }
+        files.sort();
+        let id = match self.selected {
+            Some(id) if self.lib.song(id).is_some() => id,
+            _ => {
+                let name = files[0]
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Canción nueva".into());
+                let id = self.lib.add_song(Song { name, ..Default::default() });
+                self.select(Some(id));
+                id
+            }
+        };
+        let base = self.base_dir();
+        let mut msgs = Vec::new();
+        let mut added = Vec::new();
+        for f in files {
+            match wavio::probe(&f) {
+                Ok(info) => added.push((store_path(&f, &base), info.channels)),
+                Err(e) => msgs.push(format!("{e:#}")),
+            }
+        }
+        if let Some(song) = self.lib.song_mut(id) {
+            for (path, ch) in added {
+                song.add_track(path, ch);
+            }
+        }
+        if !msgs.is_empty() {
+            self.notice = Some(msgs.join(" · "));
+        }
+        self.touch();
+        self.need_sync = Some(true);
+    }
+
+    fn pick_files(&mut self) {
+        if let Some(files) = rfd::FileDialog::new().add_filter("Audio WAV", &["wav"]).pick_files() {
+            self.add_files(files);
+        }
+    }
+
+    fn seek_secs(&self, secs: f64) {
+        if let Some(e) = &self.engine {
+            let f = (secs.max(0.0) * e.shared.sample_rate as f64) as i64;
+            e.shared.seek.store(f, Relaxed);
+        }
+    }
+
+    fn pos_secs(&self) -> f64 {
+        self.engine.as_ref().map(|e| e.shared.pos.load(Relaxed) as f64 / e.shared.sample_rate as f64).unwrap_or(0.0)
+    }
+
+    fn total_secs(&self) -> f64 {
+        self.engine
+            .as_ref()
+            .map(|e| e.shared.total_frames.load(Relaxed) as f64 / e.shared.sample_rate as f64)
+            .unwrap_or(0.0)
+    }
+
+    fn toggle_play(&mut self) {
+        let Some(e) = &self.engine else { return };
+        if e.shared.total_frames.load(Relaxed) == 0 {
+            return;
+        }
+        let v = !e.shared.playing.load(Relaxed);
+        if v && e.shared.finished.swap(false, Relaxed) {
+            e.shared.seek.store(0, Relaxed);
+        }
+        e.shared.playing.store(v, Relaxed);
+    }
+
+    fn is_playing(&self) -> bool {
+        self.engine.as_ref().map(|e| e.shared.playing.load(Relaxed)).unwrap_or(false)
+    }
+
+    fn update_overview(&mut self) {
+        let Some(e) = &self.engine else { return };
+        let gen = e.shared.song_gen.load(Relaxed);
+        if self.overview.as_ref().map(|o| o.0) == Some(gen) {
+            return;
+        }
+        let total = self.total_secs();
+        let mut env = vec![0f32; loader::ENV_BINS];
+        if total > 0.0 {
+            if let Some(s) = self.selected.and_then(|id| self.lib.song(id)) {
+                for t in s.tracks.iter().filter(|t| !t.muted) {
+                    let Some(w) = self.cache.get(&self.track_path(&t.path)) else { continue };
+                    let len = w.secs();
+                    if len <= 0.0 {
+                        continue;
+                    }
+                    for (i, slot) in env.iter_mut().enumerate() {
+                        let time = i as f64 / loader::ENV_BINS as f64 * total;
+                        let idx = (time / len * loader::ENV_BINS as f64) as usize;
+                        if idx < loader::ENV_BINS {
+                            *slot = slot.max(w.env[idx]);
+                        }
+                    }
+                }
+            }
+        }
+        self.overview = Some((gen, env));
+    }
+
+    fn update_meters(&mut self, dt: f32) {
+        let Some(e) = &self.engine else { return };
+        if self.meters.len() != e.shared.channels {
+            self.meters = vec![-90.0; e.shared.channels];
+        }
+        for (ch, m) in self.meters.iter_mut().enumerate() {
+            let pk = e.shared.take_peak(ch);
+            let db = if pk > 1e-5 { 20.0 * pk.log10() } else { -90.0 };
+            *m = if db > *m { db } else { (*m - 24.0 * dt).max(db) };
+        }
+    }
+
+    // ---------------------------------------------------------------- interfaz
+
+    fn menu(&mut self, ui: &mut egui::Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("Archivo", |ui| {
+                if ui.button("Abrir biblioteca…").clicked() {
+                    ui.close();
+                    if let Some(p) = rfd::FileDialog::new().add_filter("Biblioteca StageDeck", &["json"]).pick_file() {
+                        self.open_library(p);
+                    }
+                }
+                if ui.button("Guardar").clicked() {
+                    ui.close();
+                    self.save();
+                }
+                if ui.button("Guardar como…").clicked() {
+                    ui.close();
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("Biblioteca StageDeck", &["json"])
+                        .set_file_name("biblioteca.json")
+                        .save_file()
+                    {
+                        self.save_as(p);
+                    }
+                }
+                ui.separator();
+                ui.label(RichText::new(self.lib_path.display().to_string()).small().weak());
+            });
+            if ui.button("Audio").clicked() {
+                self.show_audio = !self.show_audio;
+                self.device_names = devices::output_names(None);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (txt, col) = if self.save_blocked {
+                    ("⚠ sin guardar (archivo no válido)", Color32::from_rgb(230, 160, 60))
+                } else if self.dirty {
+                    ("● guardando…", Color32::from_rgb(200, 200, 120))
+                } else {
+                    ("✔ guardado", Color32::from_rgb(110, 190, 120))
+                };
+                ui.label(RichText::new(txt).color(col));
+            });
+        });
+    }
+
+    fn bank(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(4.0);
+        ui.heading("Canciones");
+        ui.add_space(4.0);
+        if ui.button("＋ Nueva canción").clicked() {
+            let id = self.lib.add_song(Song::default());
+            self.select(Some(id));
+            self.touch();
+        }
+        ui.separator();
+        let mut clicked = None;
+        let mut dup = None;
+        let mut del = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for s in &self.lib.songs {
+                let sel = self.selected == Some(s.id);
+                let label = format!("{}  ·  {:.0} bpm  ·  {} pistas", s.name, s.bpm, s.tracks.len());
+                let r = ui.selectable_label(sel, label);
+                if r.clicked() {
+                    clicked = Some(s.id);
+                }
+                r.context_menu(|ui| {
+                    if ui.button("Duplicar").clicked() {
+                        dup = Some(s.id);
+                        ui.close();
+                    }
+                    if ui.button("Borrar…").clicked() {
+                        del = Some(s.id);
+                        ui.close();
+                    }
+                });
+            }
+            if self.lib.songs.is_empty() {
+                ui.label(RichText::new("Aún no hay canciones.\nArrastra aquí tus WAV o pulsa «Nueva canción».").weak());
+            }
+        });
+        if let Some(id) = clicked {
+            self.select(Some(id));
+        }
+        if let Some(id) = dup {
+            if let Some(n) = self.lib.duplicate_song(id) {
+                self.select(Some(n));
+                self.touch();
+            }
+        }
+        if del.is_some() {
+            self.confirm_delete = del;
+        }
+    }
+
+    fn song_editor(&mut self, ui: &mut egui::Ui) {
+        let Some(id) = self.selected else {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                ui.heading("Arrastra aquí los stems (WAV) de una canción");
+                ui.label("o crea una canción en el banco de la izquierda.");
+            });
+            return;
+        };
+        let Some(original) = self.lib.song(id).cloned() else { return };
+        let mut s = original.clone();
+        let channels = self.engine.as_ref().map(|e| e.shared.channels).unwrap_or(0);
+        let mut seek: Option<f64> = None;
+        let mut add_stems = false;
+        let mut delete = false;
+        let pos = self.pos_secs();
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Nombre");
+                ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(280.0));
+                ui.add_space(12.0);
+                ui.label("Tempo");
+                ui.add(egui::DragValue::new(&mut s.bpm).range(20.0..=300.0).speed(0.1).suffix(" bpm"));
+                ui.label("Compás");
+                ui.add(egui::DragValue::new(&mut s.beats_per_bar).range(1..=16).suffix(" tiempos"));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("🗑 Borrar canción").clicked() {
+                        delete = true;
+                    }
+                });
+            });
+            ui.add_space(8.0);
+
+            ui.horizontal(|ui| {
+                ui.heading("Pistas");
+                if ui.button("＋ Añadir stems…").clicked() {
+                    add_stems = true;
+                }
+                ui.label(RichText::new("(o arrastra WAV a la ventana)").weak());
+            });
+            let mut remove = None;
+            egui::Grid::new("tracks").num_columns(7).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
+                for h in ["Mute", "Nombre", "Archivo", "Salida", "Canales", "Ganancia", ""] {
+                    ui.label(RichText::new(h).weak());
+                }
+                ui.end_row();
+                for (i, t) in s.tracks.iter_mut().enumerate() {
+                    ui.checkbox(&mut t.muted, "");
+                    ui.add(egui::TextEdit::singleline(&mut t.name).desired_width(140.0));
+                    let file = Path::new(&t.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+                    match self.track_state(&t.path) {
+                        TrackState::Ok => {
+                            ui.label(RichText::new(format!("✔ {file}")).color(Color32::from_rgb(110, 190, 120)))
+                                .on_hover_text(&t.path);
+                        }
+                        TrackState::Loading => {
+                            ui.label(RichText::new(format!("… {file}")).weak());
+                        }
+                        TrackState::Error(e) => {
+                            ui.label(RichText::new(format!("⚠ {file}")).color(Color32::from_rgb(235, 110, 90)))
+                                .on_hover_text(e);
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut t.out).range(1..=128));
+                        let last = t.out + t.out_count.clamp(1, 2) - 1;
+                        if channels > 0 && last > channels {
+                            ui.label(RichText::new("⚠").color(Color32::from_rgb(235, 110, 90)))
+                                .on_hover_text(format!("El dispositivo solo tiene {channels} salidas"));
+                        }
+                    });
+                    egui::ComboBox::from_id_salt(("cnt", i))
+                        .selected_text(if t.out_count >= 2 { "Estéreo" } else { "Mono" })
+                        .width(80.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut t.out_count, 1, "Mono");
+                            ui.selectable_value(&mut t.out_count, 2, "Estéreo");
+                        });
+                    ui.add(egui::DragValue::new(&mut t.gain_db).range(-60.0..=12.0).speed(0.1).suffix(" dB"));
+                    if ui.button("✖").on_hover_text("Quitar pista").clicked() {
+                        remove = Some(i);
+                    }
+                    ui.end_row();
+                }
+            });
+            if let Some(i) = remove {
+                s.tracks.remove(i);
+            }
+            if s.tracks.is_empty() {
+                ui.label(RichText::new("Esta canción no tiene pistas todavía.").weak());
+            }
+
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.heading("Secciones");
+                if ui.button("＋ Sección en la posición actual").clicked() {
+                    let n = s.sections.len() + 1;
+                    s.sections.push(Section { name: format!("Sección {n}"), start_s: (pos * 10.0).round() / 10.0 });
+                }
+            });
+            let mut rm = None;
+            let bar_s = 60.0 / s.bpm.max(1.0) * s.beats_per_bar.max(1) as f64;
+            egui::Grid::new("sections").num_columns(5).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
+                for (i, sec) in s.sections.iter_mut().enumerate() {
+                    ui.add(egui::TextEdit::singleline(&mut sec.name).desired_width(160.0));
+                    ui.add(egui::DragValue::new(&mut sec.start_s).range(0.0..=36000.0).speed(0.05).suffix(" s"));
+                    ui.label(RichText::new(fmt_time(sec.start_s)).weak());
+                    ui.horizontal(|ui| {
+                        if ui.button("⏵ Ir").clicked() {
+                            seek = Some(sec.start_s);
+                        }
+                        if ui.button("⌖ al compás").on_hover_text("Ajusta al compás más cercano según el tempo").clicked() {
+                            sec.start_s = (sec.start_s / bar_s).round() * bar_s;
+                        }
+                    });
+                    if ui.button("✖").clicked() {
+                        rm = Some(i);
+                    }
+                    ui.end_row();
+                }
+            });
+            if let Some(i) = rm {
+                s.sections.remove(i);
+            }
+            ui.add_space(12.0);
+            ui.label("Notas");
+            ui.add(egui::TextEdit::multiline(&mut s.notes).desired_rows(3).desired_width(f32::INFINITY));
+        });
+
+        if s != original {
+            let resync = s.tracks != original.tracks || s.bpm != original.bpm || s.beats_per_bar != original.beats_per_bar;
+            if let Some(slot) = self.lib.song_mut(id) {
+                *slot = s;
+            }
+            self.touch();
+            if resync {
+                self.need_sync = Some(true);
+            }
+        }
+        if let Some(t) = seek {
+            self.seek_secs(t);
+        }
+        if add_stems {
+            self.pick_files();
+        }
+        if delete {
+            self.confirm_delete = Some(id);
+        }
+    }
+
+    fn timeline(&mut self, ui: &mut egui::Ui) {
+        let total = self.total_secs();
+        let pos = self.pos_secs();
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 74.0), Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 4.0, Color32::from_gray(24));
+        if total <= 0.0 {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Sin canción cargada",
+                egui::FontId::proportional(14.0),
+                Color32::from_gray(120),
+            );
+            return;
+        }
+        let x_of = |t: f64| rect.left() + (t / total) as f32 * rect.width();
+
+        // Onda
+        if let Some((_, env)) = &self.overview {
+            let mid = rect.center().y;
+            let half = rect.height() * 0.46;
+            let n = env.len();
+            for px in 0..rect.width() as usize {
+                let a = px * n / rect.width() as usize;
+                let b = (((px + 1) * n / rect.width() as usize).max(a + 1)).min(n);
+                let pk = env[a..b].iter().fold(0f32, |m, v| m.max(*v)).min(1.0);
+                let h = pk.sqrt() * half;
+                let x = rect.left() + px as f32;
+                painter.line_segment([egui::pos2(x, mid - h), egui::pos2(x, mid + h)], Stroke::new(1.0, Color32::from_rgb(70, 110, 160)));
+            }
+        }
+        // Compases
+        if let Some(s) = self.selected.and_then(|id| self.lib.song(id)) {
+            let bar_s = 60.0 / s.bpm.max(1.0) * s.beats_per_bar.max(1) as f64;
+            let bars = (total / bar_s) as usize + 1;
+            let step = [1usize, 2, 4, 8, 16, 32, 64].into_iter().find(|st| (bars / st) as f32 <= rect.width() / 28.0).unwrap_or(128);
+            for b in (0..bars).step_by(step) {
+                let x = x_of(b as f64 * bar_s);
+                painter.line_segment([egui::pos2(x, rect.bottom() - 10.0), egui::pos2(x, rect.bottom())], Stroke::new(1.0, Color32::from_gray(110)));
+                painter.text(
+                    egui::pos2(x + 2.0, rect.bottom() - 11.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("{}", b + 1),
+                    egui::FontId::proportional(9.0),
+                    Color32::from_gray(130),
+                );
+            }
+            // Secciones
+            for sec in &s.sections {
+                let x = x_of(sec.start_s);
+                painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], Stroke::new(1.5, Color32::from_rgb(230, 170, 60)));
+                painter.text(
+                    egui::pos2(x + 3.0, rect.top() + 2.0),
+                    egui::Align2::LEFT_TOP,
+                    &sec.name,
+                    egui::FontId::proportional(11.0),
+                    Color32::from_rgb(240, 200, 120),
+                );
+            }
+        }
+        // Cabezal
+        let x = x_of(pos.min(total));
+        painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], Stroke::new(2.0, Color32::from_rgb(240, 80, 80)));
+
+        if resp.clicked() || resp.dragged() {
+            if let Some(p) = resp.interact_pointer_pos() {
+                let t = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64 * total;
+                self.seek_secs(t);
+            }
+        }
+    }
+
+    fn transport(&mut self, ui: &mut egui::Ui) {
+        self.timeline(ui);
+        ui.add_space(6.0);
+        let total = self.total_secs();
+        let pos = self.pos_secs();
+        ui.horizontal(|ui| {
+            let size = egui::vec2(46.0, 32.0);
+            if ui.add_sized(size, egui::Button::new("⏮")).on_hover_text("Al principio (Inicio)").clicked() {
+                self.seek_secs(0.0);
+            }
+            let label = if self.is_playing() { "⏸" } else { "▶" };
+            if ui.add_sized(size, egui::Button::new(RichText::new(label).size(18.0))).on_hover_text("Reproducir / pausa (Espacio)").clicked() {
+                self.toggle_play();
+            }
+            ui.toggle_value(&mut self.looping, "⟲ Bucle").on_hover_text("Repetir la canción (L)");
+            if let Some(s) = self.selected.and_then(|id| self.lib.song(id)).cloned() {
+                let mut on = s.click_on;
+                if ui.toggle_value(&mut on, "Clic").on_hover_text("Metrónomo por su salida (C)").changed() {
+                    if let Some(sm) = self.lib.song_mut(s.id) {
+                        sm.click_on = on;
+                    }
+                    self.touch();
+                }
+                let beat_s = 60.0 / s.bpm.max(1.0);
+                let bpb = s.beats_per_bar.max(1) as f64;
+                let beat_index = (pos / beat_s) as u64;
+                ui.label(
+                    RichText::new(format!(
+                        "{} / {}    compás {} · tiempo {}",
+                        fmt_time(pos),
+                        fmt_time(total),
+                        (beat_index as f64 / bpb) as u64 + 1,
+                        (beat_index as f64 % bpb) as u64 + 1
+                    ))
+                    .monospace()
+                    .size(16.0),
+                );
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.audio_badge(ui);
+            });
+        });
+        ui.add_space(6.0);
+        self.meters_ui(ui);
+    }
+
+    fn audio_badge(&mut self, ui: &mut egui::Ui) {
+        match &self.engine {
+            Some(e) => {
+                let sh = &e.shared;
+                let bad = sh.late.load(Relaxed) + sh.errors.load(Relaxed) + sh.over_budget.load(Relaxed);
+                let col = if bad == 0 { Color32::from_rgb(110, 190, 120) } else { Color32::from_rgb(235, 110, 90) };
+                let txt = format!(
+                    "● {} · {} canales · {} Hz{}",
+                    e.info.device,
+                    e.info.channels,
+                    e.info.sample_rate,
+                    if bad == 0 { String::new() } else { format!(" · {bad} incidencias") }
+                );
+                if ui.add(egui::Label::new(RichText::new(txt).color(col)).sense(Sense::click())).on_hover_text("Clic: ajustes de audio").clicked() {
+                    self.show_audio = true;
+                }
+            }
+            None => {
+                if ui.button(RichText::new("⚠ Sin audio — configurar").color(Color32::from_rgb(235, 110, 90))).clicked() {
+                    self.show_audio = true;
+                }
+            }
+        }
+    }
+
+    fn meters_ui(&mut self, ui: &mut egui::Ui) {
+        let mut used: Vec<usize> = Vec::new();
+        if let Some(s) = self.selected.and_then(|id| self.lib.song(id)) {
+            for t in &s.tracks {
+                used.extend(t.outs());
+            }
+        }
+        used.push(self.lib.audio.click_out.max(1) - 1);
+        used.sort_unstable();
+        used.dedup();
+        used.retain(|c| *c < self.meters.len());
+        ui.horizontal(|ui| {
+            for ch in used {
+                let db = self.meters[ch];
+                let frac = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 46.0), Sense::hover());
+                let p = ui.painter_at(rect);
+                p.rect_filled(rect, 2.0, Color32::from_gray(30));
+                let h = (rect.height() - 14.0) * frac;
+                let col = if db > -3.0 {
+                    Color32::from_rgb(230, 70, 60)
+                } else if db > -12.0 {
+                    Color32::from_rgb(230, 190, 60)
+                } else {
+                    Color32::from_rgb(90, 190, 110)
+                };
+                let bar = egui::Rect::from_min_max(egui::pos2(rect.left() + 3.0, rect.bottom() - 14.0 - h), egui::pos2(rect.right() - 3.0, rect.bottom() - 14.0));
+                p.rect_filled(bar, 1.0, col);
+                p.text(egui::pos2(rect.center().x, rect.bottom() - 1.0), egui::Align2::CENTER_BOTTOM, format!("{}", ch + 1), egui::FontId::proportional(10.0), Color32::from_gray(170));
+            }
+        });
+    }
+
+    fn audio_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_audio;
+        let mut apply = false;
+        egui::Window::new("Ajustes de audio").open(&mut open).collapsible(false).default_width(420.0).show(ctx, |ui| {
+            let a = &mut self.lib.audio;
+            let mut changed = false;
+            egui::Grid::new("audio").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+                ui.label("Dispositivo");
+                let current = if a.device.is_empty() { "Predeterminado del sistema".to_string() } else { a.device.clone() };
+                egui::ComboBox::from_id_salt("dev").selected_text(current).width(260.0).show_ui(ui, |ui| {
+                    changed |= ui.selectable_value(&mut a.device, String::new(), "Predeterminado del sistema").changed();
+                    for n in &self.device_names {
+                        changed |= ui.selectable_value(&mut a.device, n.clone(), n).changed();
+                    }
+                });
+                ui.end_row();
+                ui.label("Frecuencia");
+                egui::ComboBox::from_id_salt("rate").selected_text(format!("{} Hz", a.rate)).show_ui(ui, |ui| {
+                    for r in [44_100u32, 48_000, 88_200, 96_000] {
+                        changed |= ui.selectable_value(&mut a.rate, r, format!("{r} Hz")).changed();
+                    }
+                });
+                ui.end_row();
+                ui.label("Búfer (0 = sistema)");
+                changed |= ui.add(egui::DragValue::new(&mut a.buffer).range(0..=4096).speed(8.0).suffix(" fotogramas")).changed();
+                ui.end_row();
+                ui.label("Salida del clic");
+                changed |= ui.add(egui::DragValue::new(&mut a.click_out).range(1..=128)).changed();
+                ui.end_row();
+                ui.label("Volumen del clic");
+                changed |= ui.add(egui::Slider::new(&mut a.click_gain, 0.0..=1.0)).changed();
+                ui.end_row();
+            });
+            if changed {
+                apply = true;
+            }
+            ui.add_space(6.0);
+            if ui.button("Reabrir dispositivo").clicked() {
+                apply = true;
+            }
+            ui.separator();
+            if let Some(e) = &self.engine_err {
+                ui.colored_label(Color32::from_rgb(235, 110, 90), e);
+            }
+            if let Some(e) = &self.engine {
+                let sh = &e.shared;
+                ui.label(format!(
+                    "{} · {} · {} canales · {} Hz · {} · búfer pedido {} (rango {})",
+                    e.info.host,
+                    e.info.device,
+                    e.info.channels,
+                    e.info.sample_rate,
+                    e.info.format,
+                    e.info.buffer_requested.map(|b| b.to_string()).unwrap_or_else(|| "sistema".into()),
+                    e.info.buffer_range
+                ));
+                let budget = sh.last_frames.load(Relaxed) as f64 / sh.sample_rate as f64 * 1e6;
+                ui.label(format!(
+                    "Callback máx {} µs de {:.0} µs · tardíos {} · >70 % {} · errores {}",
+                    sh.max_cb_us.load(Relaxed),
+                    budget,
+                    sh.late.load(Relaxed),
+                    sh.over_budget.load(Relaxed),
+                    sh.errors.load(Relaxed)
+                ));
+                if ui.button("Poner contadores a cero").clicked() {
+                    sh.max_cb_us.store(0, Relaxed);
+                    sh.late.store(0, Relaxed);
+                    sh.over_budget.store(0, Relaxed);
+                    sh.errors.store(0, Relaxed);
+                }
+            }
+        });
+        self.show_audio = open;
+        if apply {
+            self.touch();
+            self.open_engine();
+            self.need_sync = Some(false);
+        }
+    }
+
+    fn delete_dialog(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.confirm_delete else { return };
+        let name = self.lib.song(id).map(|s| s.name.clone()).unwrap_or_default();
+        let mut close = false;
+        egui::Window::new("Borrar canción").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(format!("¿Borrar «{name}» de la biblioteca?"));
+            ui.label(RichText::new("Los archivos WAV no se tocan.").weak());
+            ui.horizontal(|ui| {
+                if ui.button("Borrar").clicked() {
+                    self.lib.remove_song(id);
+                    if self.selected == Some(id) {
+                        let next = self.lib.songs.first().map(|s| s.id);
+                        self.selected = None;
+                        self.select(next);
+                        self.need_sync = Some(false);
+                    }
+                    self.touch();
+                    close = true;
+                }
+                if ui.button("Cancelar").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close {
+            self.confirm_delete = None;
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_frame).as_secs_f32();
+        self.last_frame = now;
+
+        self.poll_loader();
+        self.ensure_loaded(ctx);
+        self.sync_engine();
+        self.update_overview();
+        self.update_meters(dt);
+
+        if let Some(e) = &self.engine {
+            e.shared.looping.store(self.looping, Relaxed);
+            let click_on = self.selected.and_then(|id| self.lib.song(id)).map(|s| s.click_on).unwrap_or(true);
+            e.shared.click_on.store(click_on, Relaxed);
+        }
+        if self.dirty && self.last_change.elapsed() >= AUTOSAVE_AFTER {
+            self.save();
+        }
+        ctx.request_repaint_after(Duration::from_millis(33));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        if !dropped.is_empty() {
+            self.add_files(dropped);
+        }
+
+        if !ctx.egui_wants_keyboard_input() {
+            let (space, home, l, c, left, right) = ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Space),
+                    i.key_pressed(egui::Key::Home),
+                    i.key_pressed(egui::Key::L),
+                    i.key_pressed(egui::Key::C),
+                    i.key_pressed(egui::Key::ArrowLeft),
+                    i.key_pressed(egui::Key::ArrowRight),
+                )
+            });
+            if space {
+                self.toggle_play();
+            }
+            if home {
+                self.seek_secs(0.0);
+            }
+            if l {
+                self.looping = !self.looping;
+            }
+            if c {
+                if let Some(id) = self.selected {
+                    if let Some(s) = self.lib.song_mut(id) {
+                        s.click_on = !s.click_on;
+                    }
+                    self.touch();
+                }
+            }
+            if left {
+                self.seek_secs(self.pos_secs() - 5.0);
+            }
+            if right {
+                self.seek_secs(self.pos_secs() + 5.0);
+            }
+        }
+
+        egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
+
+        let banner = self.engine_err.clone().map(|e| format!("Audio: {e}")).or_else(|| self.notice.clone());
+        if let Some(msg) = banner {
+            egui::Panel::top("banner").show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(Color32::from_rgb(235, 160, 90), format!("⚠ {msg}"));
+                    if self.engine_err.is_none() && ui.small_button("Cerrar").clicked() {
+                        self.notice = None;
+                    }
+                });
+            });
+        }
+
+        egui::Panel::bottom("transport").show(ui, |ui| {
+            ui.add_space(6.0);
+            self.transport(ui);
+            ui.add_space(6.0);
+        });
+        egui::Panel::left("bank").default_size(280.0).min_size(200.0).show(ui, |ui| self.bank(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.song_editor(ui));
+
+        self.audio_window(&ctx);
+        self.delete_dialog(&ctx);
+    }
+
+    fn on_exit(&mut self) {
+        if self.dirty {
+            self.save();
+        }
+    }
+}

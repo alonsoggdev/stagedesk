@@ -40,3 +40,21 @@ pub fn load(path: &Path) -> Result<Loaded> {
         data,
     })
 }
+
+/// Datos de cabecera de un WAV, sin leer las muestras.
+pub struct Info {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub frames: u64,
+}
+
+pub fn probe(path: &Path) -> Result<Info> {
+    let reader = hound::WavReader::open(path)
+        .with_context(|| format!("No se pudo abrir {}", path.display()))?;
+    let spec = reader.spec();
+    Ok(Info {
+        sample_rate: spec.sample_rate,
+        channels: spec.channels,
+        frames: reader.duration() as u64,
+    })
+}

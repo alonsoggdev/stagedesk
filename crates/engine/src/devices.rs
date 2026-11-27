@@ -45,6 +45,16 @@ pub fn pick_output(host: &cpal::Host, wanted: Option<&str>) -> Result<cpal::Devi
     }
 }
 
+/// Nombres de los dispositivos de salida del host (sin repetidos).
+pub fn output_names(host: Option<&str>) -> Vec<String> {
+    let Ok(host) = pick_host(host) else { return vec![] };
+    let Ok(devs) = host.output_devices() else { return vec![] };
+    let mut v: Vec<String> = devs.filter_map(|d| d.description().ok().map(|x| x.name().to_string())).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
 /// Mayor número de canales de salida que el dispositivo admite a esa frecuencia.
 pub fn max_channels(host: Option<&str>, device: Option<&str>, rate: u32) -> Result<u16> {
     let host = pick_host(host)?;

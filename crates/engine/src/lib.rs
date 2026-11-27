@@ -10,4 +10,4 @@ pub mod player;
 pub mod testgen;
 pub mod wav;
 
-pub use player::{Click, Options, Player, Shared, StreamInfo, Track};
+pub use player::{Click, Options, Player, Shared, Song, StreamInfo, Track};

@@ -194,7 +194,7 @@ fn print_info(p: &Player) {
 fn run(p: Player, seconds: Option<f64>, log: Option<PathBuf>, ui: bool) -> Result<()> {
     let sh = p.shared.clone();
     let sr = sh.sample_rate as f64;
-    let total_s = sh.total_frames as f64 / sr;
+    let total_s = sh.total_frames.load(Relaxed) as f64 / sr;
     let mut logf = match &log {
         Some(path) => {
             let mut f = std::fs::File::create(path).with_context(|| format!("No se pudo crear {}", path.display()))?;
@@ -349,7 +349,7 @@ fn main() -> Result<()> {
             let p = Player::start(&o, vec![], None, Some(secs), false, 0, false)?;
             print_info(&p);
             println!("Suena un tono de 440 Hz en cada canal, {secs} s cada uno (canal 1 primero). Hace una sola pasada y termina; Q para salir antes.");
-            let duration = p.shared.total_frames as f64 / p.shared.sample_rate as f64 + 0.5;
+            let duration = p.shared.total_frames.load(Relaxed) as f64 / p.shared.sample_rate as f64 + 0.5;
             run(p, Some(duration), None, true)
         }
         Cmd::Play(a) => {
