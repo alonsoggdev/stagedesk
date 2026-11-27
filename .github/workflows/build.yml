@@ -12,13 +12,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14 # Apple Silicon (M1/M2/M3)
+          - os: macos-latest # Apple Silicon (arm64)
             name: macos-arm64
           - os: windows-latest
             name: windows-x64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -43,7 +43,7 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Compress-Archive -Path target/release/stagedeck-audiotest.exe -DestinationPath dist/stagedeck-audiotest-${{ matrix.name }}.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: stagedeck-audiotest-${{ matrix.name }}
           path: dist/*
