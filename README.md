@@ -30,6 +30,8 @@ crates/audiotest  programa de pruebas de audio (línea de comandos)
    ```sh
    xattr -cr StageDeck.app
    xattr -d com.apple.quarantine ./stagedeck-audiotest
+   # solo si dice que la app está «dañada» (versiones sin firma ad hoc):
+   codesign --force --deep --sign - StageDeck.app
    ```
 4. Abre `StageDeck.app` (clic derecho ▸ Abrir la primera vez).
 

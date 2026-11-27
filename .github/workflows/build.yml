@@ -37,6 +37,8 @@ jobs:
           cp target/release/stagedeck dist/pkg/StageDeck.app/Contents/MacOS/stagedeck
           cp packaging/macos/Info.plist dist/pkg/StageDeck.app/Contents/Info.plist
           cp target/release/stagedeck-audiotest dist/pkg/
+          codesign --force --deep --sign - dist/pkg/StageDeck.app
+          codesign --force --sign - dist/pkg/stagedeck-audiotest
           tar czf dist/stagedeck-${{ matrix.name }}.tar.gz -C dist/pkg .
           rm -rf dist/pkg
 
