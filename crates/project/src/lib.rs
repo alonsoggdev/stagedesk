@@ -33,6 +33,22 @@ impl Default for AudioSettings {
     }
 }
 
+/// Cómo encontrar la mesa XR18.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Xr18Settings {
+    pub enabled: bool,
+    /// Vacío = buscarla por la red.
+    pub ip: String,
+    pub port: u16,
+}
+
+impl Default for Xr18Settings {
+    fn default() -> Self {
+        Self { enabled: true, ip: String::new(), port: 10024 }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct TrackDef {
@@ -162,6 +178,7 @@ pub struct Library {
     pub version: u32,
     pub audio: AudioSettings,
     pub midi: midi::MidiSettings,
+    pub xr18: Xr18Settings,
     pub songs: Vec<Song>,
     pub setlists: Vec<Setlist>,
     next_id: u64,
@@ -174,6 +191,7 @@ impl Default for Library {
             version: FORMAT_VERSION,
             audio: AudioSettings::default(),
             midi: midi::MidiSettings::default(),
+            xr18: Xr18Settings::default(),
             songs: vec![],
             setlists: vec![],
             next_id: 1,

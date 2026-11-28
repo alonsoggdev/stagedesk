@@ -5,13 +5,16 @@ mod live;
 mod live_ui;
 mod loader;
 mod midi_ui;
+mod mixer_ui;
 mod setlist_ui;
+mod strip_ui;
 mod stretchjob;
 mod tempo_ui;
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
 use loader::Wav;
 use stagedeck_engine::midi::MidiHub;
+use stagedeck_xair::params::StripKind;
 use stagedeck_engine::{devices, wav as wavio, Click, Options, Player, Song as EngineSong, Track};
 use std::sync::Arc;
 use stagedeck_project::clips::merge_contiguous;
@@ -64,6 +67,7 @@ fn main() -> eframe::Result {
 enum Mode {
     Edit,
     Live,
+    Mixer,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -115,6 +119,10 @@ struct App {
     /// Hay que reconstruir lo que suena; el valor dice si se conserva la posición.
     need_sync: Option<bool>,
 
+    xair: Option<stagedeck_xair::Mixer>,
+    mix_sel: Option<(StripKind, usize)>,
+    strip_tab: strip_ui::StripTab,
+    fx_slot: usize,
     midi: Option<MidiHub>,
     pedal: PedalState,
     show_midi: bool,
@@ -195,6 +203,10 @@ impl App {
             stx,
             srx,
             need_sync: None,
+            xair: None,
+            mix_sel: None,
+            strip_tab: strip_ui::StripTab::Dyn,
+            fx_slot: 1,
             midi: None,
             pedal: PedalState::default(),
             show_midi: false,
@@ -222,6 +234,7 @@ impl App {
         let wake_ctx = ctx.clone();
         app.midi = Some(MidiHub::start(Arc::new(move || wake_ctx.request_repaint())));
         app.midi_apply();
+        app.xr_start(&ctx);
         app
     }
 
@@ -296,6 +309,7 @@ impl App {
                 self.open_engine();
                 self.need_sync = Some(false);
                 self.midi_apply();
+                self.xr_apply();
             }
             Err(e) => self.notice = Some(format!("{e:#}")),
         }
@@ -736,6 +750,13 @@ impl App {
                     _ => self.notice = Some("Crea primero una setlist con canciones (pestaña Setlists).".into()),
                 }
             }
+            let in_mixer = self.mode == Mode::Mixer;
+            if ui.selectable_label(in_mixer, "Mesa XR18").on_hover_text("Controlar la mesa de mezclas").clicked() {
+                self.mode = if in_mixer { Mode::Edit } else { Mode::Mixer };
+                if self.mode == Mode::Edit {
+                    self.need_sync = Some(true);
+                }
+            }
             if ui.button("MIDI").on_hover_text("Pedal y control por MIDI").clicked() {
                 self.show_midi = !self.show_midi;
             }
@@ -754,6 +775,8 @@ impl App {
                 ui.label(RichText::new(txt).color(col));
                 let (chip, ccol) = self.midi_chip();
                 ui.label(RichText::new(chip).color(ccol));
+                let (xchip, xcol) = self.xr_chip();
+                ui.label(RichText::new(xchip).color(xcol));
             });
         });
     }
@@ -1447,6 +1470,13 @@ impl eframe::App for App {
                     }
                 });
             });
+        }
+
+        if self.mode == Mode::Mixer {
+            egui::CentralPanel::default().show(ui, |ui| self.mixer_screen(ui));
+            self.audio_window(&ctx);
+            self.midi_window(&ctx);
+            return;
         }
 
         if self.mode == Mode::Live {

@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 stagedeck-engine = { path = "../engine" }
 stagedeck-project = { path = "../project" }
+stagedeck-xair = { path = "../xair" }
 anyhow = "1.0.105"
 eframe = "0.37.0"
 rfd = "0.18.0"

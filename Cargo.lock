@@ -3537,6 +3537,7 @@ dependencies = [
  "rfd",
  "stagedeck-engine",
  "stagedeck-project",
+ "stagedeck-xair",
 ]
 
 [[package]]
@@ -3568,6 +3569,13 @@ dependencies = [
  "anyhow",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "stagedeck-xair"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]

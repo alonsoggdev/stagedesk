@@ -1,0 +1,316 @@
+//! Pantalla de la mesa XR18: conexión, faders, mutes, panorama, medidores, DCA y grupos de mute.
+
+use super::*;
+use stagedeck_xair::params::{self as xp, StripKind};
+use stagedeck_xair::{Config as XConfig, Mixer as XMixer, Status as XStatus, Timing};
+
+pub const STRIP_W: f32 = 78.0;
+pub const FADER_H: f32 = 200.0;
+
+/// Color de la tira según el valor `config/color` de la mesa (0 = sin color).
+pub fn strip_color(c: i32) -> Color32 {
+    let base = [
+        Color32::from_gray(90),
+        Color32::from_rgb(220, 70, 70),
+        Color32::from_rgb(80, 190, 90),
+        Color32::from_rgb(225, 200, 70),
+        Color32::from_rgb(80, 120, 230),
+        Color32::from_rgb(200, 90, 210),
+        Color32::from_rgb(80, 200, 210),
+        Color32::from_gray(225),
+    ];
+    let i = c.clamp(0, 15) as usize;
+    let col = base[i % 8];
+    if i >= 8 {
+        col.gamma_multiply(0.55)
+    } else {
+        col
+    }
+}
+
+pub struct StripView {
+    pub kind: StripKind,
+    pub n: usize,
+    pub label: String,
+    pub name: String,
+    pub color: i32,
+    pub on: bool,
+    pub fader: f32,
+    pub pan: Option<f32>,
+    pub meter_db: Option<f32>,
+}
+
+impl App {
+    pub(crate) fn xr_config(&self) -> XConfig {
+        let x = &self.lib.xr18;
+        XConfig { enabled: x.enabled, ip: x.ip.clone(), port: x.port }
+    }
+
+    pub(crate) fn xr_start(&mut self, ctx: &egui::Context) {
+        let c = ctx.clone();
+        self.xair = Some(XMixer::start(self.xr_config(), Timing::default(), xp::state_addresses(), Arc::new(move || c.request_repaint())));
+    }
+
+    pub(crate) fn xr_apply(&mut self) {
+        if let Some(m) = &self.xair {
+            m.configure(self.xr_config());
+        }
+    }
+
+    pub(crate) fn xr_status(&self) -> XStatus {
+        self.xair.as_ref().map(|m| m.status()).unwrap_or(XStatus::Off)
+    }
+
+    pub(crate) fn xr_chip(&self) -> (String, Color32) {
+        match self.xr_status() {
+            XStatus::Connected => {
+                let name = self.xair.as_ref().and_then(|m| m.with_state(|s| s.info.clone()).flatten());
+                let txt = match name {
+                    Some(i) if !i.model.is_empty() => format!("Mesa ● {} ({})", i.model, i.name),
+                    _ => "Mesa ● conectada".to_string(),
+                };
+                (txt, Color32::from_rgb(110, 190, 120))
+            }
+            XStatus::Searching => ("Mesa: buscando…".into(), Color32::from_rgb(230, 150, 90)),
+            XStatus::Off => ("Mesa: desactivada".into(), Color32::from_gray(140)),
+        }
+    }
+
+    fn strip_views(&self) -> Vec<StripView> {
+        let Some(m) = &self.xair else { return vec![] };
+        m.with_state(|st| {
+            let f = |a: &str| st.params.get(a).and_then(|v| v.as_f32());
+            let i = |a: &str| st.params.get(a).and_then(|v| v.as_i32());
+            let ch_meters = st.meters.get(&0);
+            xp::all_strips()
+                .into_iter()
+                .map(|(kind, n)| {
+                    let b = xp::base(kind, n);
+                    let meter_db = if kind == StripKind::Channel {
+                        ch_meters.filter(|v| v.len() >= xp::NUM_CH).map(|v| v[n - 1])
+                    } else {
+                        None
+                    };
+                    StripView {
+                        kind,
+                        n,
+                        label: xp::strip_label(kind, n),
+                        name: st.params.get(&format!("{b}/config/name")).and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
+                        color: i(&format!("{b}/config/color")).unwrap_or(0),
+                        on: i(&format!("{b}/mix/on")).unwrap_or(1) != 0,
+                        fader: f(&format!("{b}/mix/fader")).unwrap_or(0.0),
+                        pan: if kind == StripKind::Main { None } else { f(&format!("{b}/mix/pan")) },
+                        meter_db,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    pub(crate) fn mixer_screen(&mut self, ui: &mut egui::Ui) {
+        // --- Conexión
+        let (chip, col) = self.xr_chip();
+        let mut apply = false;
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(chip).color(col).strong());
+            ui.add_space(12.0);
+            changed |= ui.checkbox(&mut self.lib.xr18.enabled, "Conectar").changed();
+            ui.label("IP de la mesa");
+            let r = ui.add(egui::TextEdit::singleline(&mut self.lib.xr18.ip).desired_width(130.0).hint_text("automática"));
+            if r.lost_focus() && r.changed() {
+                changed = true;
+            }
+            if ui.button("Buscar / conectar").on_hover_text("Vacío = buscarla sola por la red").clicked() {
+                changed = true;
+            }
+            if let Some(m) = &self.xair {
+                if let Some((left, total, resends, reconnects, tx, rx)) =
+                    m.with_state(|s| (s.sync_left, s.sync_total, s.resends, s.reconnects, s.tx, s.rx))
+                {
+                    if left > 0 && total > 0 {
+                        ui.spinner();
+                        ui.label(format!("Leyendo la mesa… {}%", 100 - left * 100 / total));
+                    }
+                    ui.label(RichText::new(format!("paquetes ↑{tx} ↓{rx} · reenvíos {resends} · reconexiones {reconnects}")).weak().small());
+                }
+            }
+        });
+        if changed {
+            self.touch();
+            apply = true;
+        }
+        if self.xr_status() != XStatus::Connected {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Buscando la XR18… Comprueba que el ordenador y la mesa están en la misma red (el WiFi de la propia XR18 o el mismo router). \
+                     Si no la encuentra sola, escribe su IP (la ves en X AIR Edit o en el router).",
+                )
+                .weak(),
+            );
+        } else if let Some(e) = self.xair.as_ref().and_then(|m| m.with_state(|s| s.error.clone()).flatten()) {
+            ui.colored_label(Color32::from_rgb(235, 150, 90), e);
+        }
+        if apply {
+            self.xr_apply();
+        }
+        ui.separator();
+
+        // --- Tiras
+        let views = self.strip_views();
+        let mut select: Option<(StripKind, usize)> = None;
+        let mut sets: Vec<(String, f32)> = Vec::new();
+        let mut mutes: Vec<(String, bool)> = Vec::new();
+        egui::ScrollArea::horizontal().id_salt("mix_strips").show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                for v in &views {
+                    let b = xp::base(v.kind, v.n);
+                    let selected = self.mix_sel == Some((v.kind, v.n));
+                    let frame = egui::Frame::group(ui.style()).fill(if selected { Color32::from_gray(44) } else { Color32::from_gray(30) });
+                    frame.show(ui, |ui| {
+                        ui.set_width(STRIP_W);
+                        ui.vertical_centered(|ui| {
+                            let bar = ui.allocate_exact_size(egui::vec2(STRIP_W - 8.0, 5.0), Sense::hover()).0;
+                            ui.painter().rect_filled(bar, 2.0, strip_color(v.color));
+                            let title = if v.name.is_empty() { v.label.clone() } else { v.name.clone() };
+                            let r = ui.add(egui::Label::new(RichText::new(title).size(12.0).strong()).truncate().sense(Sense::click()));
+                            if r.clicked() {
+                                select = Some((v.kind, v.n));
+                            }
+                            if !v.name.is_empty() {
+                                ui.label(RichText::new(&v.label).weak().size(9.0));
+                            } else {
+                                ui.label(RichText::new(" ").size(9.0));
+                            }
+                            // Mute
+                            let muted = !v.on;
+                            let mb = egui::Button::new(RichText::new("MUTE").size(11.0).strong().color(if muted { Color32::BLACK } else { Color32::from_gray(200) }))
+                                .fill(if muted { Color32::from_rgb(230, 80, 70) } else { Color32::from_gray(50) })
+                                .min_size(egui::vec2(STRIP_W - 12.0, 22.0));
+                            if ui.add(mb).clicked() {
+                                mutes.push((format!("{b}/mix/on"), muted)); // si estaba silenciado, vuelve a sonar
+                            }
+                            // Panorama
+                            if let Some(p) = v.pan {
+                                let mut pv = p;
+                                ui.spacing_mut().slider_width = STRIP_W - 14.0;
+                                let r = ui.add(egui::Slider::new(&mut pv, 0.0..=1.0).show_value(false));
+                                if r.changed() {
+                                    sets.push((format!("{b}/mix/pan"), pv));
+                                }
+                                if r.double_clicked() {
+                                    sets.push((format!("{b}/mix/pan"), 0.5));
+                                }
+                            } else {
+                                ui.add_space(18.0);
+                            }
+                            // Medidor + fader
+                            ui.horizontal(|ui| {
+                                let (mr, _) = ui.allocate_exact_size(egui::vec2(10.0, FADER_H), Sense::hover());
+                                let pt = ui.painter_at(mr);
+                                pt.rect_filled(mr, 2.0, Color32::from_gray(20));
+                                if let Some(db) = v.meter_db {
+                                    let frac = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+                                    let h = mr.height() * frac;
+                                    let colr = if db > -3.0 {
+                                        Color32::from_rgb(230, 70, 60)
+                                    } else if db > -12.0 {
+                                        Color32::from_rgb(230, 190, 60)
+                                    } else {
+                                        Color32::from_rgb(90, 190, 110)
+                                    };
+                                    pt.rect_filled(egui::Rect::from_min_max(egui::pos2(mr.left(), mr.bottom() - h), mr.right_bottom()), 1.0, colr);
+                                }
+                                let mut fv = v.fader;
+                                ui.spacing_mut().slider_width = FADER_H;
+                                let r = ui.add(egui::Slider::new(&mut fv, 0.0..=1.0).vertical().show_value(false));
+                                if r.changed() {
+                                    sets.push((format!("{b}/mix/fader"), fv));
+                                }
+                                if r.double_clicked() {
+                                    sets.push((format!("{b}/mix/fader"), 0.75));
+                                }
+                            });
+                            let db = xp::fader_to_db(v.fader);
+                            ui.label(RichText::new(if db <= -89.0 { "-∞".to_string() } else { format!("{db:+.1} dB") }).monospace().size(11.0));
+                        });
+                    });
+                }
+            });
+        });
+        for (a, v) in sets {
+            if let Some(m) = &self.xair {
+                m.set_f32(&a, v);
+            }
+        }
+        for (a, was_muted) in mutes {
+            if let Some(m) = &self.xair {
+                m.set_i32(&a, if was_muted { 1 } else { 0 });
+            }
+        }
+        if let Some(s) = select {
+            self.mix_sel = Some(s);
+        }
+
+        ui.add_space(6.0);
+        self.dca_row(ui);
+        ui.add_space(6.0);
+        self.strip_detail(ui);
+    }
+
+    /// DCA (faders de grupo) y grupos de mute.
+    fn dca_row(&mut self, ui: &mut egui::Ui) {
+        let Some(m) = &self.xair else { return };
+        let mut sets: Vec<(String, f32)> = Vec::new();
+        let mut ints: Vec<(String, i32)> = Vec::new();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("DCA").strong());
+            for d in 1..=xp::NUM_DCA {
+                let fader = m.get_f32(&format!("/dca/{d}/fader")).unwrap_or(0.0);
+                let on = m.get_i32(&format!("/dca/{d}/on")).unwrap_or(1) != 0;
+                let name = m.get_str(&format!("/dca/{d}/config/name")).filter(|s| !s.is_empty()).unwrap_or(format!("DCA {d}"));
+                ui.group(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(name).size(11.0));
+                        let mut fv = fader;
+                        ui.spacing_mut().slider_width = 110.0;
+                        let r = ui.add(egui::Slider::new(&mut fv, 0.0..=1.0).show_value(false));
+                        if r.changed() {
+                            sets.push((format!("/dca/{d}/fader"), fv));
+                        }
+                        if r.double_clicked() {
+                            sets.push((format!("/dca/{d}/fader"), 0.75));
+                        }
+                        ui.horizontal(|ui| {
+                            let mb = egui::Button::new(RichText::new("MUTE").size(10.0).color(if !on { Color32::BLACK } else { Color32::from_gray(200) }))
+                                .fill(if !on { Color32::from_rgb(230, 80, 70) } else { Color32::from_gray(50) });
+                            if ui.add(mb).clicked() {
+                                ints.push((format!("/dca/{d}/on"), if on { 0 } else { 1 }));
+                            }
+                            ui.label(RichText::new(format!("{:+.1} dB", xp::fader_to_db(fader))).monospace().size(10.0));
+                        });
+                    });
+                });
+            }
+            ui.add_space(16.0);
+            ui.label(RichText::new("Grupos de mute").strong());
+            for g in 1..=4 {
+                let on = m.get_i32(&format!("/config/mute/{g}")).unwrap_or(0) != 0;
+                let b = egui::Button::new(RichText::new(format!("MG{g}")).strong().color(if on { Color32::BLACK } else { Color32::from_gray(200) }))
+                    .fill(if on { Color32::from_rgb(230, 80, 70) } else { Color32::from_gray(50) })
+                    .min_size(egui::vec2(44.0, 30.0));
+                if ui.add(b).clicked() {
+                    ints.push((format!("/config/mute/{g}"), if on { 0 } else { 1 }));
+                }
+            }
+        });
+        for (a, v) in sets {
+            m.set_f32(&a, v);
+        }
+        for (a, v) in ints {
+            m.set_i32(&a, v);
+        }
+    }
+}
