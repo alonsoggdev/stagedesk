@@ -21,6 +21,7 @@ crates/signalsmith  copia local del estirador de audio Signalsmith (MIT)
 crates/app        aplicación StageDeck (ventana)
 crates/audiotest  programa de pruebas de audio por línea de comandos
 crates/mcp        servidor MCP para manejar la app desde Claude
+crates/updater    búsqueda, descarga verificada e instalación de actualizaciones
 ```
 
 ## Instalar en el Mac sin instalar nada de desarrollo
@@ -125,6 +126,38 @@ Para probar la comunicación sin Claude, sin ventana y sin mesa:
 python tests/e2e/mcp_e2e.py target/release
 ```
 (arranca la app en modo `--headless` y la maneja a través del binario MCP real; debe acabar en `TODO OK`).
+
+## Actualizaciones desde la propia app
+
+StageDeck avisa cuando hay una versión nueva y la instala ella sola (botón **Actualizaciones** arriba; cuando
+hay una nueva pasa a ser **⬆ Actualizar a X.Y.Z**). Flujo: descarga el paquete, **comprueba su huella SHA-256**
+(si no cuadra, no instala), lo deja listo y te deja elegir cuándo reiniciar (no deja reiniciar en directo).
+Al reiniciar, se guarda todo, se instala, se firma y se vuelve a abrir. La versión anterior queda en
+`~/StageDeck/version-anterior` por si hay que volver atrás. Además, al instalar desde la app **ya no sale el
+aviso de «está dañado»**, porque macOS solo lo pone a lo que descargas con el navegador.
+
+**Preparación (una sola vez):**
+1. Instala a mano la primera versión con actualizaciones (la `0.5.0` en adelante), como siempre.
+2. El repositorio es privado, así que la app necesita un *token* de solo lectura. En GitHub: tu foto ▸ Settings ▸
+   Developer settings ▸ Personal access tokens ▸ **Fine-grained tokens** ▸ Generate new token. Resource owner: tu
+   usuario · Repository access: *Only select repositories* ▸ `stagedesk` · Repository permissions ▸
+   **Contents: Read-only** · caducidad a tu gusto. Copia el token.
+3. En la app: **Actualizaciones ▸ Ajustes de actualización ▸ Token** y pégalo. Se guarda solo en tu Mac
+   (`~/StageDeck/actualizaciones.json`, legible solo por tu usuario). Si caduca, la app te lo dirá.
+
+**Publicar una versión (lo haces tú, o me lo pides):** sube la versión en `Cargo.toml` y crea y sube la etiqueta:
+```sh
+git tag v0.5.1
+git push origin v0.5.1
+```
+El CI compila, y en unos minutos aparece una *Release* con `StageDeck-macos-arm64.zip` (lo que usa la app), el
+`.dmg`, el zip de Windows y `SHA256SUMS.txt`. Las etiquetas con guion (`v0.6.0-beta1`) salen como versión de
+prueba y solo avisan a quien marque «Incluir versiones de prueba». Claude también puede mirar y lanzar la
+actualización (`update_status`, `update_check`, `update_download`, `update_apply`).
+
+Solo se actualiza sola la copia instalada como `StageDeck.app` (si la ejecutas desde otra carpeta, avisa pero te
+dice que descargues la nueva a mano). Si `StageDeck.app` está en `/Applications` y no tienes permiso de escritura,
+muévela a una carpeta tuya.
 
 ## Atajos
 

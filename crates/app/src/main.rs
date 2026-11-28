@@ -13,11 +13,13 @@ mod safety;
 mod scene_ui;
 mod setlist_ui;
 mod strip_ui;
+mod update_ui;
 mod stretchjob;
 mod tempo_ui;
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
 use serde_json::json;
+use update_ui::{UpStatus, Updates};
 use loader::Wav;
 use stagedeck_engine::midi::MidiHub;
 use stagedeck_xair::params::StripKind;
@@ -135,6 +137,10 @@ struct App {
     /// Hay que reconstruir lo que suena; el valor dice si se conserva la posición.
     need_sync: Option<bool>,
 
+    upd: Updates,
+    pending_exit: Option<Instant>,
+    egui_ctx: egui::Context,
+    headless: bool,
     control: Option<control::Server>,
     show_mcp: bool,
     last_backup: Option<Instant>,
@@ -238,6 +244,10 @@ impl App {
             stx,
             srx,
             need_sync: None,
+            upd: Updates::new(),
+            pending_exit: None,
+            egui_ctx: ctx.clone(),
+            headless: std::env::args().any(|a| a == "--headless"),
             control: None,
             show_mcp: false,
             last_backup: None,
@@ -809,6 +819,13 @@ impl App {
                 if self.mode == Mode::Edit {
                     self.need_sync = Some(true);
                 }
+            }
+            if let Some((txt, col)) = self.upd_chip() {
+                if ui.button(RichText::new(txt).color(col).strong()).on_hover_text("Hay una versión nueva de StageDeck").clicked() {
+                    self.upd.show = true;
+                }
+            } else if ui.small_button("Actualizaciones").on_hover_text("Buscar versiones nuevas de StageDeck").clicked() {
+                self.upd.show = true;
             }
             if ui.button("Claude").on_hover_text("Controlar StageDeck desde Claude (MCP)").clicked() {
                 self.show_mcp = !self.show_mcp;
@@ -1429,7 +1446,11 @@ impl App {
         let dt = now.duration_since(self.last_frame).as_secs_f32();
         self.last_frame = now;
 
+        if self.pending_exit.map(|t| Instant::now() >= t).unwrap_or(false) {
+            std::process::exit(0);
+        }
         self.watch_audio();
+        self.upd_tick(ctx);
         self.api_poll();
         self.poll_loader();
         self.poll_stretch();
@@ -1560,6 +1581,7 @@ impl eframe::App for App {
             self.audio_window(&ctx);
             self.midi_window(&ctx);
             self.mcp_window(&ctx);
+            self.update_window(&ctx);
             return;
         }
 
@@ -1568,6 +1590,7 @@ impl eframe::App for App {
             self.audio_window(&ctx);
             self.midi_window(&ctx);
             self.mcp_window(&ctx);
+            self.update_window(&ctx);
             return;
         }
 
@@ -1593,6 +1616,7 @@ impl eframe::App for App {
         self.audio_window(&ctx);
         self.midi_window(&ctx);
         self.mcp_window(&ctx);
+        self.update_window(&ctx);
         self.delete_dialog(&ctx);
     }
 

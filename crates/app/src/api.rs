@@ -199,6 +199,39 @@ impl App {
                 Ok(self.status_json())
             }
 
+            // ------------------------------------------------------------ actualizaciones
+            "update_status" => {
+                let (state, version, detail) = match &self.upd.status {
+                    UpStatus::Idle => ("idle", None, Value::Null),
+                    UpStatus::Checking => ("checking", None, Value::Null),
+                    UpStatus::UpToDate => ("up_to_date", None, Value::Null),
+                    UpStatus::Available(r) => ("available", Some(r.version.clone()), json!(r.notes)),
+                    UpStatus::Downloading { rel, done, total } => ("downloading", Some(rel.version.clone()), json!({"downloaded": done, "total": total})),
+                    UpStatus::Ready { rel, .. } => ("ready_to_install", Some(rel.version.clone()), Value::Null),
+                    UpStatus::Applying => ("installing", None, Value::Null),
+                    UpStatus::Error(e) => ("error", None, json!(e)),
+                };
+                Ok(json!({"installed_version": update_ui::VERSION, "state": state, "new_version": version, "detail": detail,
+                          "can_install_here": self.upd_can_apply().is_ok(), "token_configured": !self.upd.settings.token.is_empty()}))
+            }
+            "update_check" => {
+                let ctx = self.egui_ctx.clone();
+                self.upd_start_check(&ctx);
+                Ok(json!({"started": true}))
+            }
+            "update_download" => {
+                let ctx = self.egui_ctx.clone();
+                self.upd_start_download(&ctx)?;
+                Ok(json!({"started": true}))
+            }
+            "update_apply" => {
+                if self.mode == Mode::Live {
+                    return Err("Se está en directo: no se reinicia para actualizar".into());
+                }
+                self.upd_apply()?;
+                Ok(json!({"restarting": true}))
+            }
+
             // ------------------------------------------------------------ canciones
             "list_songs" => Ok(json!(self.lib.songs.iter().map(papi::song_summary).collect::<Vec<_>>())),
             "get_song" => {
