@@ -1053,4 +1053,40 @@ mod tests {
         let out = run(&mut m, 10);
         assert_eq!(out[0], 0.5);
     }
+
+    #[test]
+    fn mezclar_una_banda_entera_cuesta_una_fraccion_del_tiempo_disponible() {
+        let (mut m, mut tx, _g) = mixer(18);
+        // 20 pistas estéreo con 6 clips de 10 s, salidas repartidas, clic con mapa y una canción
+        // entrando con fundido por encima de otra: la peor situación realista de directo.
+        let data = Arc::new(vec![0.05f32; 2 * 480_000]);
+        let song = |shift: usize| {
+            let tracks: Vec<Track> = (0..20)
+                .map(|t| {
+                    let clips: Vec<Clip> = (0..6).map(|k| Clip::new(k * 480_000, data.clone(), 32, 32)).collect();
+                    Track::with_clips("t", 48_000, 2, clips, &[(t + shift) % 18, (t + shift + 1) % 18], 0.5)
+                })
+                .collect();
+            let beats: Vec<u64> = (0..200).map(|b| b * 24_000).collect();
+            let click = Click { bpm: 120.0, out: 17, gain: 0.5, beats_per_bar: 4, beats: Some(Arc::new(beats)) };
+            Song::new(tracks, Some(click))
+        };
+        let a = Item { song: song(0), start: 0, env: Arc::new(vec![(0, 1.0), (2_000_000, 0.0)]) };
+        let b = Item { song: song(3), start: 500_000, env: Arc::new(vec![(500_000, 0.0), (2_000_000, 1.0)]) };
+        tx.push(Swap { program: Program { items: vec![a, b], stops: vec![] }, mode: PosMode::Reset { play: false } }).ok().unwrap();
+        run(&mut m, 128);
+        m.sh.playing.store(true, Relaxed);
+        let t = Instant::now();
+        let blocks = 2000;
+        let mut out = vec![0f32; 480 * 18];
+        for _ in 0..blocks {
+            m.process(&mut out);
+        }
+        let per_block_us = t.elapsed().as_secs_f64() * 1e6 / blocks as f64;
+        println!("coste medio por bloque de 10 ms: {per_block_us:.0} µs");
+        // En compilación de pruebas sin optimizar no se exige nada; en release debe usar menos del 30 %.
+        #[cfg(not(debug_assertions))]
+        assert!(per_block_us < 3_000.0, "{per_block_us} µs por bloque de 10 ms");
+        let _ = per_block_us;
+    }
 }

@@ -8,7 +8,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
-use stagedeck_engine::{devices, testgen, wav, Click, Options, Player, Track};
+use stagedeck_engine::{devices, testgen, wav, Clip, Click, Options, Player, PosMode, Program, Song, Track};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
@@ -46,6 +46,18 @@ enum Cmd {
     },
     /// Reproduce archivos WAV por los canales que indiques.
     Play(PlayArgs),
+    /// Prueba de estrés: cambia de programa en caliente varias veces por segundo mientras suena
+    /// (en silencio) y cuenta cortes. Comprueba que cambiar de canción no estropea el audio.
+    SwapStress {
+        #[command(flatten)]
+        dev: DevArgs,
+        /// Duración de la prueba en segundos.
+        #[arg(long, default_value_t = 60)]
+        secs: u64,
+        /// Milisegundos entre cambios de programa.
+        #[arg(long, default_value_t = 100)]
+        every_ms: u64,
+    },
 }
 
 #[derive(Args, Clone)]
@@ -351,6 +363,57 @@ fn main() -> Result<()> {
             println!("Suena un tono de 440 Hz en cada canal, {secs} s cada uno (canal 1 primero). Hace una sola pasada y termina; Q para salir antes.");
             let duration = p.shared.total_frames.load(Relaxed) as f64 / p.shared.sample_rate as f64 + 0.5;
             run(p, Some(duration), None, true)
+        }
+        Cmd::SwapStress { dev, secs, every_ms } => {
+            let rate = dev.rate.unwrap_or(48_000);
+            let mut o = opts(&dev, Some(rate));
+            if o.channels.is_none() {
+                o.channels = Some(devices::max_channels(o.host.as_deref(), o.device.as_deref(), rate)?);
+            }
+            let p = Player::open(&o, 0)?;
+            print_info(&p);
+            let nch = p.shared.channels;
+            // Dos programas de 8 pistas estéreo con 3 clips cada una, en silencio, con clic.
+            let silent = std::sync::Arc::new(vec![0.0f32; 20 * rate as usize * 2]);
+            let make = |shift: usize| -> Program {
+                let tracks: Vec<Track> = (0..8)
+                    .map(|t| {
+                        let clips = (0..3).map(|k| Clip::new(k as u64 * 20 * rate as u64, silent.clone(), 32, 32)).collect();
+                        Track::with_clips(format!("t{t}"), rate, 2, clips, &[(t * 2 + shift) % nch, (t * 2 + 1 + shift) % nch], 1.0)
+                    })
+                    .collect();
+                let click = Click { bpm: 120.0, out: 0, gain: 0.0, beats_per_bar: 4, beats: None };
+                Program::single(Song::new(tracks, Some(click)))
+            };
+            let (a, b) = (make(0), make(1));
+            p.load_program_with(a.clone(), PosMode::Reset { play: true })?;
+            let t0 = Instant::now();
+            let mut n = 0u64;
+            while t0.elapsed() < Duration::from_secs(secs) {
+                std::thread::sleep(Duration::from_millis(every_ms));
+                p.load_program_with(if n % 2 == 0 { b.clone() } else { a.clone() }, PosMode::Keep)?;
+                n += 1;
+                if n % 20 == 0 {
+                    println!(
+                        "{:>4} s · cambios {} · cb máx {} µs · tardíos {} · >70% {} · errores {}",
+                        t0.elapsed().as_secs(),
+                        n,
+                        p.shared.max_cb_us.load(Relaxed),
+                        p.shared.late.load(Relaxed),
+                        p.shared.over_budget.load(Relaxed),
+                        p.shared.errors.load(Relaxed)
+                    );
+                }
+            }
+            let bad = p.shared.late.load(Relaxed) + p.shared.over_budget.load(Relaxed) + p.shared.errors.load(Relaxed);
+            println!(
+                "
+Resumen: {n} cambios de programa, {} callbacks, máximo {} µs. {}",
+                p.shared.callbacks.load(Relaxed),
+                p.shared.max_cb_us.load(Relaxed),
+                if bad == 0 { "SIN CORTES DETECTADOS" } else { "HAY INCIDENCIAS" }
+            );
+            Ok(())
         }
         Cmd::Play(a) => {
             if a.files.is_empty() && a.click_bpm.is_none() {

@@ -39,6 +39,7 @@ jobs:
           cp target/release/stagedeck-audiotest dist/pkg/
           codesign --force --deep --sign - dist/pkg/StageDeck.app
           codesign --force --sign - dist/pkg/stagedeck-audiotest
+          hdiutil create -volname StageDeck -srcfolder dist/pkg/StageDeck.app -ov -format UDZO dist/StageDeck-${{ matrix.name }}.dmg
           tar czf dist/stagedeck-${{ matrix.name }}.tar.gz -C dist/pkg .
           rm -rf dist/pkg
 

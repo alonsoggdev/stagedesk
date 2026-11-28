@@ -3530,7 +3530,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stagedeck"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -3542,7 +3542,7 @@ dependencies = [
 
 [[package]]
 name = "stagedeck-audiotest"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3552,7 +3552,7 @@ dependencies = [
 
 [[package]]
 name = "stagedeck-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cpal",
@@ -3564,7 +3564,7 @@ dependencies = [
 
 [[package]]
 name = "stagedeck-project"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -3573,7 +3573,7 @@ dependencies = [
 
 [[package]]
 name = "stagedeck-xair"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
 ]

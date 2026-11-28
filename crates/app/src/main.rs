@@ -6,6 +6,7 @@ mod live_ui;
 mod loader;
 mod midi_ui;
 mod mixer_ui;
+mod safety;
 mod scene_ui;
 mod setlist_ui;
 mod strip_ui;
@@ -120,6 +121,11 @@ struct App {
     /// Hay que reconstruir lo que suena; el valor dice si se conserva la posición.
     need_sync: Option<bool>,
 
+    last_backup: Option<Instant>,
+    last_engine_try: Instant,
+    locked: bool,
+    confirm_close: bool,
+    close_ok: bool,
     xair: Option<stagedeck_xair::Mixer>,
     mix_sel: Option<(StripKind, usize)>,
     strip_tab: strip_ui::StripTab,
@@ -166,13 +172,25 @@ impl App {
                 Err(e) => {
                     let broken = lib_path.with_extension("json.corrupto");
                     let _ = std::fs::copy(&lib_path, &broken);
-                    notice = Some(format!(
-                        "No se pudo abrir la biblioteca: {e:#}. Se ha copiado a {} y no se tocará el original. \
-                         Usa Archivo ▸ Abrir… o Guardar como… para continuar.",
-                        broken.display()
-                    ));
-                    save_blocked = true;
-                    Library::default()
+                    match Library::load(&lib_path.with_extension("json.bak")) {
+                        Ok(l) => {
+                            notice = Some(format!(
+                                "La biblioteca estaba dañada ({e:#}); se ha recuperado la copia anterior. \
+                                 La dañada se guardó en {}.",
+                                broken.display()
+                            ));
+                            l
+                        }
+                        Err(_) => {
+                            notice = Some(format!(
+                                "No se pudo abrir la biblioteca: {e:#}. Se ha copiado a {} y no se tocará el original. \
+                                 Usa Archivo ▸ Abrir… o Guardar como… para continuar.",
+                                broken.display()
+                            ));
+                            save_blocked = true;
+                            Library::default()
+                        }
+                    }
                 }
             }
         } else {
@@ -204,6 +222,11 @@ impl App {
             stx,
             srx,
             need_sync: None,
+            last_backup: None,
+            last_engine_try: Instant::now(),
+            locked: false,
+            confirm_close: false,
+            close_ok: false,
             xair: None,
             mix_sel: None,
             strip_tab: strip_ui::StripTab::Dyn,
@@ -287,6 +310,7 @@ impl App {
                 self.dirty = false;
                 let _ = std::fs::create_dir_all(data_dir());
                 let _ = std::fs::write(data_dir().join("ultima.txt"), self.lib_path.to_string_lossy().as_bytes());
+                self.maybe_backup();
             }
             Err(e) => self.notice = Some(format!("No se pudo guardar: {e:#}")),
         }
@@ -751,6 +775,8 @@ impl App {
                     _ => self.notice = Some("Crea primero una setlist con canciones (pestaña Setlists).".into()),
                 }
             }
+            ui.toggle_value(&mut self.locked, "🔒 Bloquear edición")
+                .on_hover_text("Evita cambios accidentales en canciones y setlists (el directo, la mesa y el pedal siguen funcionando)");
             let in_mixer = self.mode == Mode::Mixer;
             if ui.selectable_label(in_mixer, "Mesa XR18").on_hover_text("Controlar la mesa de mezclas").clicked() {
                 self.mode = if in_mixer { Mode::Edit } else { Mode::Mixer };
@@ -1371,6 +1397,7 @@ impl eframe::App for App {
         let dt = now.duration_since(self.last_frame).as_secs_f32();
         self.last_frame = now;
 
+        self.watch_audio();
         self.poll_loader();
         self.poll_stretch();
         self.midi_poll();
@@ -1406,8 +1433,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
+        self.guard_close(&ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
-        if !dropped.is_empty() && self.mode == Mode::Edit {
+        if !dropped.is_empty() && self.mode == Mode::Edit && !self.locked {
             self.add_files(dropped);
         }
 
@@ -1507,10 +1535,18 @@ impl eframe::App for App {
             self.transport(ui);
             ui.add_space(6.0);
         });
-        egui::Panel::left("bank").default_size(280.0).min_size(200.0).show(ui, |ui| self.bank(ui));
-        egui::CentralPanel::default().show(ui, |ui| match self.bank_tab {
-            BankTab::Songs => self.song_editor(ui),
-            BankTab::Sets => self.setlist_editor(ui),
+        let locked = self.locked;
+        egui::Panel::left("bank").default_size(280.0).min_size(200.0).show(ui, |ui| {
+            ui.add_enabled_ui(!locked, |ui| self.bank(ui));
+        });
+        egui::CentralPanel::default().show(ui, |ui| {
+            if locked {
+                ui.label(RichText::new("🔒 Edición bloqueada: desbloquea en la barra superior para modificar.").color(Color32::from_rgb(230, 170, 80)));
+            }
+            ui.add_enabled_ui(!locked, |ui| match self.bank_tab {
+                BankTab::Songs => self.song_editor(ui),
+                BankTab::Sets => self.setlist_editor(ui),
+            });
         });
 
         self.audio_window(&ctx);

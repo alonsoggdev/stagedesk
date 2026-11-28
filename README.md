@@ -1,132 +1,138 @@
 # StageDeck
 
 DAW de escritorio para directo: banco de canciones, automatización de tempo con
-estirado de audio, setlists con transiciones, control por pedal MIDI y control
-completo de una Behringer XR18. Hecho en Rust. Objetivo principal: macOS
-(Apple Silicon). Windows es secundario.
+estirado de audio, edición de clips, setlists con transiciones, control por pedal
+MIDI y control completo de una Behringer XR18 por OSC. Hecho en Rust. Objetivo
+principal: macOS (Apple Silicon). Windows es secundario.
 
-## Estado: fase 2 — banco de canciones y reproducción
+## Estado
 
-Ya hay una aplicación con ventana, `StageDeck`, además del programa de pruebas de
-la fase 1 (`stagedeck-audiotest`).
+Las diez fases del plan están implementadas y compilan en macOS (Apple Silicon) y Windows
+mediante GitHub Actions. **Todo se ha probado automáticamente en Windows** (tests de la lógica,
+del motor de audio y de la comunicación con una mesa simulada). **Lo que todavía no se ha visto
+funcionar** es la interfaz en pantalla y el trato con la XR18 real: eso es lo que toca probar.
+Mira «Cosas por verificar» al final.
 
 ```
-crates/engine     motor de audio (biblioteca)
-crates/project    canciones, secciones y guardado en disco (biblioteca)
+crates/engine     motor de audio, estirado, transiciones y entrada MIDI (biblioteca)
+crates/project    canciones, tempo, clips, setlists, escenas y MIDI (biblioteca)
+crates/xair       OSC y cliente de la XR18 con reconexión (biblioteca)
+crates/signalsmith  copia local del estirador de audio Signalsmith (MIT)
 crates/app        aplicación StageDeck (ventana)
-crates/audiotest  programa de pruebas de audio (línea de comandos)
+crates/audiotest  programa de pruebas de audio por línea de comandos
 ```
 
-## Probar en el Mac sin instalar nada de desarrollo
+## Instalar en el Mac sin instalar nada de desarrollo
 
-1. En GitHub: pestaña **Actions**, última ejecución de `build`, sección
-   **Artifacts**, descarga `stagedeck-macos-arm64`.
-2. Descomprime el zip y luego el `.tar.gz`:
+1. En GitHub: pestaña **Actions**, última ejecución de `build` de la rama, sección **Artifacts**,
+   descarga `stagedeck-macos-arm64`.
+2. Descomprime. Dentro hay `StageDeck.app` (y un `.dmg` con lo mismo) y `stagedeck-audiotest`.
+   Si es el `.tar.gz`:
    ```sh
    tar xzf stagedeck-macos-arm64.tar.gz
    ```
-   Salen `StageDeck.app` y `stagedeck-audiotest`.
-3. macOS bloquea lo descargado sin firmar. Quita la cuarentena:
+3. macOS bloquea lo descargado sin firmar. Quita la cuarentena y firma «ad hoc»:
    ```sh
    xattr -cr StageDeck.app
-   xattr -d com.apple.quarantine ./stagedeck-audiotest
-   # solo si dice que la app está «dañada» (versiones sin firma ad hoc):
    codesign --force --deep --sign - StageDeck.app
    ```
-4. Abre `StageDeck.app` (clic derecho ▸ Abrir la primera vez).
+4. Abre `StageDeck.app` (clic derecho ▸ Abrir la primera vez). Si no abre, lánzala desde
+   Terminal para ver el error:
+   ```sh
+   ./StageDeck.app/Contents/MacOS/stagedeck
+   ```
+5. Al abrirla, macOS preguntará si permites conexiones de red (es para hablar con la XR18): acepta.
 
-## Pruebas de aceptación de la fase 2
+Los datos se guardan en `~/StageDeck/` (biblioteca, copias con fecha en `copias/`).
 
-1. **Audio.** Arriba, botón **Audio**: elige «XR18», 48000 Hz. Abajo a la derecha
-   debe aparecer «● XR18 · 18 canales · 48000 Hz» en verde.
-2. **Canción nueva.** Arrastra a la ventana los WAV de una canción (todos a 48 kHz).
-   Se crea la canción con una pista por archivo, cada una en la siguiente salida
-   libre (los estéreo ocupan dos). Cambia salidas, nombres, ganancia y mute.
-3. **Reproducir.** Espacio o ▶. Mira los medidores de la ventana y los retornos USB
-   de la XR18: cada pista debe salir por la salida que le diste. El clic sale por
-   la salida de clic (17 por defecto) y se activa o desactiva con «Clic».
-4. **Secciones y saltos.** Sitúa el cabezal, pulsa «＋ Sección en la posición
-   actual», ponle nombre, «⌖ al compás» la ajusta al compás más cercano; «⏵ Ir» salta
-   a ella. Clic o arrastre sobre la línea de tiempo también salta. «Bucle» repite.
-5. **Dos canciones.** Importa una segunda canción real. Cambia de una a otra en el
-   banco (a la izquierda) sin cerrar el audio.
-6. **Guardar y recuperar.** Cierra la app del todo y ábrela: están las dos canciones,
-   las secciones y el enrutado. El guardado es automático (arriba a la derecha:
-   «✔ guardado»). Ve a ver el archivo en `~/StageDeck/biblioteca.json` (la app
-   guarda ahí una copia `.bak` de la versión anterior).
-7. **Cambios en caliente.** Con la canción sonando, cambia la ganancia o la salida de
-   una pista: el cambio se oye sin corte y sin que salte la posición.
+## Guía de pruebas, fase a fase
 
-Atajos: Espacio reproducir/pausa, Inicio al principio, `L` bucle, `C` clic, ←/→ ±5 s
-(no funcionan mientras escribes en un campo de texto).
+Puedes probar casi todo sin la XR18 (usa los altavoces del Mac: en **Audio** pon la salida del clic
+en 1 y las pistas en las salidas 1 y 2). Para tener audio de prueba:
+`./stagedeck-audiotest gen-stems ./stems`.
 
-Las rutas de los WAV se guardan relativas a la carpeta de la biblioteca si están
-dentro de ella; si no, absolutas. Si mueves los WAV, aparecen con ⚠ en la lista.
+**Fase 1 y 2 · Audio, banco y reproducción.** **Audio**: elige dispositivo (XR18, 48000 Hz). Arrastra
+WAV a 48 kHz a la ventana: se crea una canción con una pista por archivo. Cambia salidas, nombres,
+ganancia y mute; Espacio reproduce. Crea secciones, salta a ellas, bucle. Cierra y abre: todo sigue
+ahí (guardado automático, arriba a la derecha).
 
-## Pruebas de aceptación de la fase 1
+**Fase 3 · Tempo y estirado.** En «Pistas, tempo y secciones»: pon el cabezal donde quieras y pulsa
+«Cambio de tempo aquí»; cambia el tempo (con o sin rampa). Las pistas con «Sigue tempo» se estiran sin
+cambiar el tono (verás «Calculando estirado…» unos segundos); desmarca «Sigue tempo» en una pista y
+suena a su velocidad original. El clic sigue siempre el tempo. **Aquí hay que escuchar con tus stems
+reales** y decirme si la calidad del estirado es aceptable.
 
-Siguen siendo válidas con `stagedeck-audiotest`:
+**Fase 4 · Edición de clips.** Pestaña «Arreglo». Arrastra sobre la regla para elegir un rango; «Duplicar
+rango» inserta una copia justo después y desplaza el resto (y secciones y tempo con él); «Cortar» y
+«Pegar en el cabezal» mueven una estrofa; «Dividir» (S) corta en el cabezal; arrastra un clip para
+moverlo o sus bordes para recortarlo; imán a tiempo o compás; Ctrl+Z / Ctrl+Y deshacen y rehacen.
 
+**Fase 5 · Setlists.** Pestaña «Setlists» (a la izquierda): crea una, añade canciones y elige para cada
+una cómo pasa a la siguiente: Corte (± compases), Solape, Fundido, Puente de tempo, Pausa (espera tu
+señal) o Cola. «▶ Probar» toca el final de una canción y el principio de la siguiente. **▶ Directo**
+abre la pantalla de directo: botones grandes, siguiente canción y transición a la vista, saltos de
+sección. Solo se cargan en memoria la canción en curso y la siguiente.
 
-Conecta la XR18 por USB. En la mesa, comprueba que la frecuencia de muestreo es
-48 kHz.
+**Fase 6 · MIDI.** Botón **MIDI**: marca tu pedal, «＋ Añadir botón» y pulsa el botón del pedal para
+aprenderlo; asigna qué hace al pulsar, al mantener y con doble pulsación. Hay una plantilla de pedal
+de 4 botones. Un cambio de programa N salta a la canción N+1 en directo. Si desenchufas el pedal,
+vuelve solo al reenchufarlo.
 
-**1. La XR18 aparece con 18 canales**
-```sh
-./stagedeck-audiotest devices
-```
-Debe salir un dispositivo «XR18» (o similar) con 18 canales de salida a 48000 Hz.
+**Fase 7 y 8 · Mesa XR18.** Botón **Mesa XR18**: se conecta sola (o escribe la IP). Faders, mutes,
+panorama, medidores, DCA y grupos de mute. Clic en el nombre de una tira para ver su detalle: previo
+y +48 V, puerta, compresor, ecualizador interactivo (arrastra los puntos), envíos a buses y a efectos,
+nombre, color y ruteo, y los cuatro efectos. Mueve un fader aquí y en la mesa: se siguen. Desenchufa el
+cable de red: se recupera y vuelve a leer todo.
 
-**2. Cableado: un tono por canal**
-```sh
-./stagedeck-audiotest tone --device XR18
-```
-Suena un tono de 440 Hz en cada canal USB, uno tras otro, 2 s cada uno. En la
-mesa, mira en qué canal de retorno USB se enciende el medidor y confirma que
-siguen el orden 1, 2, 3… hasta 18. Baja antes el volumen de la sala.
+**Fase 9 · Escenas.** En cada canción, sección «Escena de la mesa»: «Capturar desde la mesa», elige
+qué familias incluye (la ganancia de los previos y el +48 V vienen **desactivados** a propósito),
+compara con el estado actual y envía. En directo se envía sola al empezar cada canción.
 
-**3. Stems de prueba y reproducción con clic aparte**
-```sh
-./stagedeck-audiotest gen-stems ./stems
-./stagedeck-audiotest play ./stems/*.wav --device XR18 --click-bpm 120 --click-out 17
-```
-Los cinco stems salen por los canales 1 a 7 (bombo 1, hats 2, bajo 3, sintes 4-5,
-voz 6-7) y el clic por el 17. En la mesa, el clic debe verse solo en el retorno
-USB 17. Teclas: espacio pausa, `L` bucle, `C` clic, flechas ±5 s, `Q` salir.
-
-**4. Tus propios stems**
-```sh
-./stagedeck-audiotest play bombo.wav:1 bajo.wav:3 sintes.wav:4,5 --device XR18
-```
-Cada archivo puede llevar su salida tras `:`. Los WAV deben estar a 48000 Hz.
-
-**5. Estabilidad (una hora)**
+**Fase 10 · Robustez.** Copias con fecha cada 10 minutos (`~/StageDeck/copias`), recuperación de la
+copia anterior si el archivo se daña, reapertura automática del audio si se desenchufa el USB, 🔒
+bloqueo de edición, y aviso al cerrar la ventana mientras suena el directo. Para la prueba de una hora
+del motor:
 ```sh
 ./stagedeck-audiotest play ./stems/*.wav --device XR18 --click-bpm 120 --click-out 17 --loop --seconds 3600 --no-ui --log estabilidad.csv
 ```
-El resumen final debe decir `SIN CORTES DETECTADOS`. Mientras corre, usa el
-ordenador con normalidad (navegador, etc.) para ver si aparecen cortes. Guarda
-`estabilidad.csv` y el resumen y pásamelos.
+y para comprobar que cambiar de canción en caliente no estropea el audio:
+```sh
+./stagedeck-audiotest swap-stress --device XR18 --secs 300
+```
+Ambas deben terminar en `SIN CORTES DETECTADOS`.
 
-**Probar tamaños de búfer** (menos latencia, más riesgo): `--buffer 64`,
-`--buffer 128`, `--buffer 256`. En macOS el búfer pedido se respeta; en el modo
-compartido de Windows (WASAPI) lo fija el sistema.
+## Atajos
+
+Edición: Espacio reproducir/pausa, Inicio al principio, `L` bucle, `C` clic, ←/→ ±5 s. Arreglo: `S` divide,
+Ctrl+D duplica rango, Ctrl+C/X/V, Supr, Ctrl+Z/Y. Directo: Espacio, `N` siguiente, `P` anterior, Inicio
+reinicia, `C` clic. (No funcionan mientras escribes en un campo de texto.)
 
 ## Compilar en Windows
 
 ```sh
 cargo build --release
-.\target\release\stagedeck-audiotest.exe devices
+.\target\release\stagedeck.exe
 ```
 
-## Limitaciones conocidas
+## Cosas por verificar (con tu equipo)
 
-- Solo WAV (8 a 32 bits). Los stems deben estar a la frecuencia del dispositivo
-  (la conversión llegará con el estirado de audio, fase 3).
-- Los archivos se cargan enteros en memoria al elegir la canción (varios GB si son
-  muy largos y con muchas pistas). La lectura en streaming desde disco queda
-  pendiente para cuando haga falta (setlists con cambio sin pausa, fase 5).
-- La rejilla de compases asume que los stems empiezan en el compás 1 con tempo fijo;
-  el tempo variable llega en la fase 3.
-- En Windows se usa WASAPI. ASIO queda fuera por ahora.
-- La interfaz solo se ha probado en Windows (la compilación de Mac se hace en GitHub).
+Esto es lo que no he podido comprobar sin tus aparatos, para que sepas dónde mirar primero:
+
+- **La interfaz en pantalla**: no la he visto funcionando. Es probable que haya detalles de aspecto o de uso.
+- **Medidores de la XR18**: se piden los bloques `/meters/0`, `/meters/1` y `/meters/2` y se usan los 16
+  primeros valores de `/meters/0` como canales 1-16. Si no se mueven o no coinciden, dímelo (en el panel
+  de la mesa se ve cuántos paquetes llegan).
+- **Ecualizador**: asumo que el mando Q va de 10 (valor 0) a 0,3 (valor 1). Si al mover Q ves que va al
+  revés que en X AIR Edit, se corrige en una línea.
+- **Efectos**: los nombres de los tipos de efecto salen de la documentación de memoria; el número que se
+  envía es siempre el índice. Los parámetros se muestran como controles genéricos 0-1.
+- **Escenas**: son propias de StageDeck (exportables a `.json`). La importación de `.scn` de X AIR Edit
+  queda pendiente de que me pases un archivo `.scn` real exportado de tu mesa.
+- **Estirado**: en curvas de tempo (rampas) la alineación entre pistas estiradas y el clic puede variar
+  unos milisegundos; con tempo fijo o saltos es exacta en las pruebas.
+- **Memoria**: los WAV se cargan enteros en RAM (en directo, solo canción en curso + siguiente + la
+  siguiente a esa unos segundos). Con muchas pistas largas pueden ser varios GB.
+- **Solo WAV** (8 a 32 bits), a la misma frecuencia que el dispositivo (la conversión no está hecha).
+- **Windows** usa WASAPI (sin ASIO).
+- **Firma y notarización de Apple y firma de Windows** no están hechas (haría falta una cuenta de
+  desarrollador de Apple y un certificado de firma de código). Mientras tanto, la firma «ad hoc» de arriba.
