@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub mod clips;
+pub mod setlist;
 pub mod tempo;
 pub use clips::ClipDef;
+pub use setlist::{SetItem, Setlist, TransKind, Transition};
 pub use tempo::{TempoMap, TempoPoint};
 
 pub const FORMAT_VERSION: u32 = 1;
@@ -159,12 +161,21 @@ pub struct Library {
     pub version: u32,
     pub audio: AudioSettings,
     pub songs: Vec<Song>,
+    pub setlists: Vec<Setlist>,
     next_id: u64,
+    next_set_id: u64,
 }
 
 impl Default for Library {
     fn default() -> Self {
-        Self { version: FORMAT_VERSION, audio: AudioSettings::default(), songs: vec![], next_id: 1 }
+        Self {
+            version: FORMAT_VERSION,
+            audio: AudioSettings::default(),
+            songs: vec![],
+            setlists: vec![],
+            next_id: 1,
+            next_set_id: 1,
+        }
     }
 }
 
@@ -193,6 +204,29 @@ impl Library {
 
     pub fn remove_song(&mut self, id: u64) {
         self.songs.retain(|s| s.id != id);
+        for sl in &mut self.setlists {
+            sl.items.retain(|i| i.song_id != id);
+        }
+    }
+
+    pub fn add_setlist(&mut self, mut sl: Setlist) -> u64 {
+        let id = self.next_set_id.max(self.setlists.iter().map(|s| s.id + 1).max().unwrap_or(1));
+        self.next_set_id = id + 1;
+        sl.id = id;
+        self.setlists.push(sl);
+        id
+    }
+
+    pub fn setlist(&self, id: u64) -> Option<&Setlist> {
+        self.setlists.iter().find(|s| s.id == id)
+    }
+
+    pub fn setlist_mut(&mut self, id: u64) -> Option<&mut Setlist> {
+        self.setlists.iter_mut().find(|s| s.id == id)
+    }
+
+    pub fn remove_setlist(&mut self, id: u64) {
+        self.setlists.retain(|s| s.id != id);
     }
 
     /// Guarda de forma atómica y deja una copia `.bak` de la versión anterior.

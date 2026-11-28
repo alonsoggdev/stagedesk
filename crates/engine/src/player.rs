@@ -98,6 +98,11 @@ impl Track {
         self.routes.iter().map(|r| r.0).max().unwrap_or(0)
     }
 
+    /// Canales de salida (base 0) por los que suena la pista.
+    pub fn out_channels(&self) -> Vec<usize> {
+        self.routes.iter().map(|r| r.0).collect()
+    }
+
     /// Descarta las salidas que no existen en un dispositivo de `nch` canales.
     pub fn retain_outs(&mut self, nch: usize) {
         self.routes.retain(|r| r.0 < nch);
@@ -152,9 +157,21 @@ impl Program {
     }
 }
 
+/// Qué hacer con la posición al cambiar de programa.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PosMode {
+    /// Vuelve al principio. `play` dice si empieza a sonar o se queda en pausa.
+    Reset { play: bool },
+    /// Sigue en el mismo punto (recortado a la nueva duración).
+    Keep,
+    /// Resta `frames` a la posición actual, en el propio hilo de audio, sin salto: sirve para
+    /// «correr» la ventana de una setlist cuando el programa nuevo empieza `frames` más tarde.
+    Rebase(u64),
+}
+
 struct Swap {
     program: Program,
-    keep_pos: bool,
+    mode: PosMode,
 }
 
 /// Metrónomo generado en el propio motor.
@@ -358,11 +375,13 @@ impl Mixer {
             self.click_idx.clear();
             self.click_idx.resize(self.program.items.len(), 0);
             self.total = self.program.total_frames();
-            if !sw.keep_pos {
-                self.pos = 0;
-                self.sh.playing.store(false, Relaxed);
-            } else {
-                self.pos = self.pos.min(self.total);
+            match sw.mode {
+                PosMode::Reset { play } => {
+                    self.pos = 0;
+                    self.sh.playing.store(play && self.total > 0, Relaxed);
+                }
+                PosMode::Keep => self.pos = self.pos.min(self.total),
+                PosMode::Rebase(r) => self.pos = self.pos.saturating_sub(r).min(self.total),
             }
             self.sh.finished.store(false, Relaxed);
             self.sh.total_frames.store(self.total, Relaxed);
@@ -763,7 +782,11 @@ impl Player {
     }
 
     /// Cambia en caliente todo lo que suena (una canción o una setlist con sus transiciones).
-    pub fn load_program(&self, mut program: Program, keep_pos: bool) -> Result<()> {
+    pub fn load_program(&self, program: Program, keep_pos: bool) -> Result<()> {
+        self.load_program_with(program, if keep_pos { PosMode::Keep } else { PosMode::Reset { play: false } })
+    }
+
+    pub fn load_program_with(&self, mut program: Program, mode: PosMode) -> Result<()> {
         if program.items.len() > MAX_ITEMS {
             bail!("Un programa admite como máximo {MAX_ITEMS} canciones");
         }
@@ -786,7 +809,7 @@ impl Player {
         self.tx
             .lock()
             .map_err(|_| anyhow!("Cola de audio bloqueada"))?
-            .push(Swap { program, keep_pos })
+            .push(Swap { program, mode })
             .map_err(|_| anyhow!("El motor de audio no está respondiendo"))
     }
 }
@@ -808,7 +831,7 @@ mod tests {
     }
 
     fn swap(song: Song, keep_pos: bool) -> Swap {
-        Swap { program: Program::single(song), keep_pos }
+        Swap { program: Program::single(song), mode: if keep_pos { PosMode::Keep } else { PosMode::Reset { play: false } } }
     }
 
     #[test]
@@ -947,7 +970,7 @@ mod tests {
             env: Arc::new(vec![(500, 0.0), (1000, 1.0)]),
         };
         let prog = Program { items: vec![a, b], stops: vec![] };
-        tx.push(Swap { program: prog, keep_pos: false }).ok().unwrap();
+        tx.push(Swap { program: prog, mode: PosMode::Reset { play: false } }).ok().unwrap();
         run(&mut m, 128);
         m.sh.playing.store(true, Relaxed);
         let out = run(&mut m, 1500);
@@ -965,7 +988,7 @@ mod tests {
     fn parada_programada_pausa_y_play_continua() {
         let (mut m, mut tx, _g) = mixer(1);
         let prog = Program { items: Program::single(song_of(1000, 0, 0.5)).items, stops: vec![300] };
-        tx.push(Swap { program: prog, keep_pos: false }).ok().unwrap();
+        tx.push(Swap { program: prog, mode: PosMode::Reset { play: false } }).ok().unwrap();
         run(&mut m, 128);
         m.sh.playing.store(true, Relaxed);
         let out = run(&mut m, 600);
@@ -1003,5 +1026,31 @@ mod tests {
         m.sh.seek.store(1000, Relaxed);
         let again = run(&mut m, 200);
         assert!(again.iter().any(|s| s.abs() > 0.05));
+    }
+
+    #[test]
+    fn reubicar_la_ventana_no_produce_saltos_y_reiniciar_puede_empezar_sonando() {
+        let (mut m, mut tx, _g) = mixer(1);
+        // Un programa con una canción que empieza en 1000 y suena un valor distinto en cada fotograma.
+        let ramp: Vec<f32> = (0..2000).map(|i| i as f32 / 10_000.0).collect();
+        let item = Item { song: Song::new(vec![Track::new("t", 48_000, 1, ramp.clone(), &[0], 1.0)], None), start: 1000, env: Arc::new(vec![]) };
+        tx.push(Swap { program: Program { items: vec![item], stops: vec![] }, mode: PosMode::Reset { play: false } }).ok().unwrap();
+        run(&mut m, 128);
+        m.sh.seek.store(1500, Relaxed);
+        m.sh.playing.store(true, Relaxed);
+        let before = run(&mut m, 128); // suena 1500..1628 -> muestras 500..628
+        assert!((before[0] - 0.05).abs() < 1e-6);
+        assert_eq!(m.pos, 1628);
+        // Programa nuevo que empieza en 0 (la canción se corre 1000 fotogramas hacia atrás).
+        let item = Item { song: Song::new(vec![Track::new("t", 48_000, 1, ramp, &[0], 1.0)], None), start: 0, env: Arc::new(vec![]) };
+        tx.push(Swap { program: Program { items: vec![item], stops: vec![] }, mode: PosMode::Rebase(1000) }).ok().unwrap();
+        let after = run(&mut m, 64); // debe seguir justo donde iba: muestra 628
+        assert!((after[0] - 0.0628).abs() < 1e-6, "{}", after[0]);
+        assert!(m.sh.playing.load(Relaxed));
+        // Reiniciar empezando a sonar.
+        let item = Item { song: song_of(500, 0, 0.5), start: 0, env: Arc::new(vec![]) };
+        tx.push(Swap { program: Program { items: vec![item], stops: vec![] }, mode: PosMode::Reset { play: true } }).ok().unwrap();
+        let out = run(&mut m, 10);
+        assert_eq!(out[0], 0.5);
     }
 }
