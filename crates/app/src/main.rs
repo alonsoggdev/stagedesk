@@ -1,7 +1,10 @@
 //! StageDeck — fase 2: banco de canciones y reproducción.
 
+mod api;
 mod arrange;
+mod control;
 mod live;
+mod mcp_ui;
 mod live_ui;
 mod loader;
 mod midi_ui;
@@ -14,6 +17,7 @@ mod stretchjob;
 mod tempo_ui;
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
+use serde_json::json;
 use loader::Wav;
 use stagedeck_engine::midi::MidiHub;
 use stagedeck_xair::params::StripKind;
@@ -48,6 +52,16 @@ fn fmt_time(secs: f64) -> String {
 }
 
 fn main() -> eframe::Result {
+    // Modo sin ventana: la lógica de la app y el servidor de control, sin interfaz (para pruebas).
+    if std::env::args().any(|a| a == "--headless") {
+        let ctx = egui::Context::default();
+        let mut app = App::new(ctx.clone());
+        eprintln!("StageDeck sin ventana (modo de pruebas)");
+        loop {
+            app.tick(&ctx);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
@@ -121,6 +135,8 @@ struct App {
     /// Hay que reconstruir lo que suena; el valor dice si se conserva la posición.
     need_sync: Option<bool>,
 
+    control: Option<control::Server>,
+    show_mcp: bool,
     last_backup: Option<Instant>,
     last_engine_try: Instant,
     locked: bool,
@@ -222,6 +238,8 @@ impl App {
             stx,
             srx,
             need_sync: None,
+            control: None,
+            show_mcp: false,
             last_backup: None,
             last_engine_try: Instant::now(),
             locked: false,
@@ -259,6 +277,14 @@ impl App {
         app.midi = Some(MidiHub::start(Arc::new(move || wake_ctx.request_repaint())));
         app.midi_apply();
         app.xr_start(&ctx);
+        let wake = ctx.clone();
+        match control::Server::start(&data_dir(), app.lib.mcp.enabled, Arc::new(move || wake.request_repaint())) {
+            Ok(s) => app.control = Some(s),
+            Err(e) => {
+                eprintln!("control: {e}");
+                app.notice = Some(format!("Control por Claude no disponible: {e}"))
+            }
+        }
         app
     }
 
@@ -784,6 +810,9 @@ impl App {
                     self.need_sync = Some(true);
                 }
             }
+            if ui.button("Claude").on_hover_text("Controlar StageDeck desde Claude (MCP)").clicked() {
+                self.show_mcp = !self.show_mcp;
+            }
             if ui.button("MIDI").on_hover_text("Pedal y control por MIDI").clicked() {
                 self.show_midi = !self.show_midi;
             }
@@ -804,6 +833,8 @@ impl App {
                 ui.label(RichText::new(chip).color(ccol));
                 let (xchip, xcol) = self.xr_chip();
                 ui.label(RichText::new(xchip).color(xcol));
+                let (cchip, ccol) = self.mcp_chip();
+                ui.label(RichText::new(cchip).color(ccol));
             });
         });
     }
@@ -1391,13 +1422,15 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+impl App {
+    /// Un paso de la lógica de la app (se llama desde la interfaz, o en bucle en modo sin ventana).
+    pub(crate) fn tick(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32();
         self.last_frame = now;
 
         self.watch_audio();
+        self.api_poll();
         self.poll_loader();
         self.poll_stretch();
         self.midi_poll();
@@ -1428,6 +1461,12 @@ impl eframe::App for App {
             self.save();
         }
         ctx.request_repaint_after(Duration::from_millis(33));
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tick(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1520,6 +1559,7 @@ impl eframe::App for App {
             egui::CentralPanel::default().show(ui, |ui| self.mixer_screen(ui));
             self.audio_window(&ctx);
             self.midi_window(&ctx);
+            self.mcp_window(&ctx);
             return;
         }
 
@@ -1527,6 +1567,7 @@ impl eframe::App for App {
             egui::CentralPanel::default().show(ui, |ui| self.live_screen(ui));
             self.audio_window(&ctx);
             self.midi_window(&ctx);
+            self.mcp_window(&ctx);
             return;
         }
 
@@ -1551,10 +1592,12 @@ impl eframe::App for App {
 
         self.audio_window(&ctx);
         self.midi_window(&ctx);
+        self.mcp_window(&ctx);
         self.delete_dialog(&ctx);
     }
 
     fn on_exit(&mut self) {
+        self.control = None; // borra el token
         if self.dirty {
             self.save();
         }

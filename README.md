@@ -20,6 +20,7 @@ crates/xair       OSC y cliente de la XR18 con reconexión (biblioteca)
 crates/signalsmith  copia local del estirador de audio Signalsmith (MIT)
 crates/app        aplicación StageDeck (ventana)
 crates/audiotest  programa de pruebas de audio por línea de comandos
+crates/mcp        servidor MCP para manejar la app desde Claude
 ```
 
 ## Instalar en el Mac sin instalar nada de desarrollo
@@ -100,6 +101,30 @@ y para comprobar que cambiar de canción en caliente no estropea el audio:
 ./stagedeck-audiotest swap-stress --device XR18 --secs 300
 ```
 Ambas deben terminar en `SIN CORTES DETECTADOS`.
+
+**Fase 11 · Claude (MCP).** Botón **Claude**: StageDeck puede ser manejada desde Claude Desktop o Claude
+Code. Junto a la app viene `stagedeck-mcp` (dentro de `StageDeck.app/Contents/MacOS/` en el Mac): un servidor
+MCP que traduce las herramientas de Claude a órdenes para la app abierta. La ventana **Claude** te da ya
+preparados el comando para Claude Code y el bloque de configuración para Claude Desktop:
+```sh
+claude mcp add stagedeck -- "/Applications/StageDeck.app/Contents/MacOS/stagedeck-mcp"
+```
+(ajusta la ruta a donde tengas la app). Con eso Claude puede, por ejemplo: «crea una canción con estos stems»,
+«pon un cambio de tempo a 90 bpm en el compás 17 con rampa», «duplica el estribillo», «monta una setlist con un
+solape de 2 compases entre la 1 y la 2», «empieza el directo», «baja 3 dB el fader del canal 5» o «guarda el
+estado de la mesa como escena de esta canción». Son 35 herramientas (canciones, pistas, clips, secciones, tempo,
+setlists, reproducción, directo, audio, MIDI y mesa XR18).
+
+Seguridad: el servidor solo escucha en este ordenador (127.0.0.1), con un token secreto que cambia en cada
+arranque (`~/StageDeck/mcp.json`, se borra al cerrar). En la ventana puedes desactivar el control, impedir que
+cambie la mesa, y el **+48 V está bloqueado por defecto**. Con el candado 🔒 puesto no se pueden modificar
+canciones ni setlists. Tampoco se borran canciones en directo ni se cambia el audio mientras suena.
+
+Para probar la comunicación sin Claude, sin ventana y sin mesa:
+```sh
+python tests/e2e/mcp_e2e.py target/release
+```
+(arranca la app en modo `--headless` y la maneja a través del binario MCP real; debe acabar en `TODO OK`).
 
 ## Atajos
 

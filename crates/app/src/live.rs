@@ -146,7 +146,7 @@ impl App {
         self.prepared.get(&(item.song_id, variant_key(self.bridge_for(set, idx))))
     }
 
-    fn song_name(&self, id: u64) -> String {
+    pub(crate) fn song_name(&self, id: u64) -> String {
         self.lib.song(id).map(|s| s.name.clone()).unwrap_or_else(|| "(canción borrada)".into())
     }
 

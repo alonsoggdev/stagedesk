@@ -4,6 +4,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub mod api;
 pub mod clips;
 pub mod midi;
 pub mod scene;
@@ -32,6 +33,23 @@ pub struct AudioSettings {
 impl Default for AudioSettings {
     fn default() -> Self {
         Self { device: String::new(), rate: 48_000, buffer: 0, click_out: 17, click_gain: 0.5 }
+    }
+}
+
+/// Control de la app desde fuera (Claude por MCP).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct McpSettings {
+    pub enabled: bool,
+    /// Permitir que se cambien parámetros de la mesa XR18.
+    pub allow_mixer_writes: bool,
+    /// Permitir conectar o quitar la alimentación fantasma +48 V (puede dañar micros de cinta).
+    pub allow_phantom: bool,
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self { enabled: true, allow_mixer_writes: true, allow_phantom: false }
     }
 }
 
@@ -187,6 +205,7 @@ pub struct Library {
     pub audio: AudioSettings,
     pub midi: midi::MidiSettings,
     pub xr18: Xr18Settings,
+    pub mcp: McpSettings,
     pub songs: Vec<Song>,
     pub setlists: Vec<Setlist>,
     next_id: u64,
@@ -200,6 +219,7 @@ impl Default for Library {
             audio: AudioSettings::default(),
             midi: midi::MidiSettings::default(),
             xr18: Xr18Settings::default(),
+            mcp: McpSettings::default(),
             songs: vec![],
             setlists: vec![],
             next_id: 1,

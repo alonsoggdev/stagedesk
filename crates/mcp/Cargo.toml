@@ -1,0 +1,12 @@
+[package]
+name = "stagedeck-mcp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "stagedeck-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1.0.154"

@@ -30,15 +30,29 @@ jobs:
       - name: Compilar
         run: cargo build --release --workspace
 
+      - name: Prueba de extremo a extremo del MCP (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: python3 tests/e2e/mcp_e2e.py target/release
+
+      - name: Prueba de extremo a extremo del MCP (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: python tests/e2e/mcp_e2e.py target/release
+
       - name: Empaquetar (macOS)
         if: runner.os == 'macOS'
         run: |
           mkdir -p dist/pkg/StageDeck.app/Contents/MacOS
           cp target/release/stagedeck dist/pkg/StageDeck.app/Contents/MacOS/stagedeck
+          cp target/release/stagedeck-mcp dist/pkg/StageDeck.app/Contents/MacOS/stagedeck-mcp
           cp packaging/macos/Info.plist dist/pkg/StageDeck.app/Contents/Info.plist
           cp target/release/stagedeck-audiotest dist/pkg/
+          cp target/release/stagedeck-mcp dist/pkg/
           codesign --force --deep --sign - dist/pkg/StageDeck.app
           codesign --force --sign - dist/pkg/stagedeck-audiotest
+          codesign --force --sign - dist/pkg/stagedeck-mcp
           hdiutil create -volname StageDeck -srcfolder dist/pkg/StageDeck.app -ov -format UDZO dist/StageDeck-${{ matrix.name }}.dmg
           tar czf dist/stagedeck-${{ matrix.name }}.tar.gz -C dist/pkg .
           rm -rf dist/pkg
@@ -48,7 +62,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist | Out-Null
-          Compress-Archive -Path target/release/stagedeck.exe,target/release/stagedeck-audiotest.exe -DestinationPath dist/stagedeck-${{ matrix.name }}.zip
+          Compress-Archive -Path target/release/stagedeck.exe,target/release/stagedeck-mcp.exe,target/release/stagedeck-audiotest.exe -DestinationPath dist/stagedeck-${{ matrix.name }}.zip
 
       - uses: actions/upload-artifact@v5
         with:

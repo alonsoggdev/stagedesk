@@ -93,6 +93,23 @@ pub fn meter_db(raw: i16) -> f32 {
     raw as f32 / 256.0
 }
 
+/// ¿Espera la mesa un entero en esta dirección? (interruptores y enumeraciones; el resto son flotantes)
+pub fn expects_int(addr: &str) -> bool {
+    const INT_TAILS: [&str; 24] = [
+        "/mix/on", "/mix/lr", "/config/color", "/config/icon", "/config/insrc", "/preamp/hpon", "/preamp/rtnsw", "/insert/on",
+        "/insert/sel", "/gate/on", "/gate/mode", "/gate/keysrc", "/dyn/on", "/dyn/mode", "/dyn/det", "/dyn/env",
+        "/dyn/ratio", "/dyn/pos", "/dyn/keysrc", "/dyn/auto", "/filter/on", "/filter/type", "/eq/on", "/phantom",
+    ];
+    if INT_TAILS.iter().any(|t| addr.ends_with(t)) {
+        return true;
+    }
+    addr.ends_with("/type") // tipo de banda de EQ y de efecto
+        || addr.starts_with("/config/mute/")
+        || addr.ends_with("/grp/dca")
+        || addr.ends_with("/grp/mute")
+        || (addr.starts_with("/dca/") && addr.ends_with("/on"))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StripKind {
     Channel,
@@ -278,6 +295,16 @@ mod tests {
         assert!((eq_q(0.0) - 10.0).abs() < 1e-3);
         assert!((eq_q(1.0) - 0.3).abs() < 1e-3);
         assert!((eq_q_to_float(eq_q(0.6)) - 0.6).abs() < 1e-4);
+    }
+
+    #[test]
+    fn tipos_enteros_y_flotantes() {
+        for a in ["/ch/01/mix/on", "/ch/01/eq/2/type", "/fx/1/type", "/config/mute/2", "/dca/3/on", "/headamp/01/phantom", "/ch/01/gate/filter/on"] {
+            assert!(expects_int(a), "{a}");
+        }
+        for a in ["/ch/01/mix/fader", "/ch/01/eq/2/g", "/headamp/01/gain", "/dca/1/fader", "/fx/1/par/03", "/ch/01/dyn/knee"] {
+            assert!(!expects_int(a), "{a}");
+        }
     }
 
     #[test]
