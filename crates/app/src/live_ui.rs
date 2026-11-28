@@ -22,6 +22,7 @@ impl App {
         let playing = self.is_playing();
         let is_last = cur + 1 >= set.items.len();
         let used = live.used_outs.clone();
+        let scene_msg = live.scene_msg.clone();
 
         let mut act_next = false;
         let mut act_prev = false;
@@ -71,6 +72,9 @@ impl App {
                 ui.label(RichText::new("Fin de la setlist").size(22.0).weak());
             } else {
                 ui.label("");
+            }
+            if !scene_msg.is_empty() {
+                ui.label(RichText::new(format!("🎚 {scene_msg}")).weak().size(13.0));
             }
             if let Some(next) = set.items.get(cur + 1) {
                 let nname = self.lib.song(next.song_id).map(|s| s.name.clone()).unwrap_or_default();

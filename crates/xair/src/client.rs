@@ -81,6 +81,9 @@ pub struct State {
     pub sync_left: usize,
     pub sync_total: usize,
     pub reconnects: u32,
+    /// Cambios de una carga masiva (escena) que faltan por enviar.
+    pub bulk_left: usize,
+    pub bulk_total: usize,
     pub error: Option<String>,
     /// Forma de pedir los medidores que está en uso (0 o 1).
     pub meter_variant: u8,
@@ -104,6 +107,8 @@ impl State {
             sync_left: 0,
             sync_total: 0,
             reconnects: 0,
+            bulk_left: 0,
+            bulk_total: 0,
             error: None,
             meter_variant: 0,
             generation: 0,
@@ -139,6 +144,8 @@ fn same_value(a: &Arg, b: &Arg) -> bool {
 
 enum Cmd {
     Set(String, Arg),
+    /// Muchos cambios seguidos (cargar una escena): se envían a ritmo moderado y se comprueban.
+    Bulk(Vec<(String, Arg)>),
     Query(Vec<String>),
     Config(Config),
     Stop,
@@ -186,6 +193,20 @@ impl Mixer {
 
     pub fn set_str(&self, addr: &str, v: &str) {
         self.set(addr, Arg::S(v.to_string()));
+    }
+
+    /// Envía muchos cambios de golpe (una escena). Se reflejan al instante en el estado local, se envían
+    /// poco a poco y cada uno se comprueba y se reenvía si la mesa no lo tiene.
+    pub fn apply(&self, items: Vec<(String, Arg)>) {
+        if let Ok(mut s) = self.shared.lock() {
+            for (a, v) in &items {
+                s.params.insert(a.clone(), v.clone());
+            }
+            s.generation += 1;
+            s.bulk_total = items.len();
+            s.bulk_left = items.len();
+        }
+        let _ = self.cmd.send(Cmd::Bulk(items));
     }
 
     /// Pide a la mesa el valor de estas direcciones (la respuesta llega sola al estado).
@@ -299,6 +320,7 @@ fn run(
     let mut last_wake = Instant::now();
     let mut buf = [0u8; 8192];
     let mut pending: Vec<Pending> = Vec::new();
+    let mut bulk: VecDeque<(String, Arg)> = VecDeque::new();
     let mut sync_cursor = 0usize;
     let mut last_bg = Instant::now();
 
@@ -347,12 +369,18 @@ fn run(
                         pending.push(Pending { addr, arg, verify_at: Instant::now() + VERIFY_AFTER, eval_at: None, reply: None, tries: 0 });
                     }
                 }
+                Ok(Cmd::Bulk(items)) => {
+                    if status != Status::Off {
+                        bulk.extend(items);
+                    }
+                }
                 Ok(Cmd::Query(v)) => queue.extend(v),
                 Ok(Cmd::Config(c)) => {
                     cfg = c;
                     target = resolve(&cfg.ip, cfg.port);
                     queue.clear();
                     pending.clear();
+                    bulk.clear();
                     last_rx = None;
                     status = if cfg.enabled { Status::Searching } else { Status::Off };
                     if let Ok(mut s) = shared.lock() {
@@ -456,7 +484,9 @@ fn run(
                     status = Status::Searching;
                     queue.clear();
                     pending.clear();
+                    bulk.clear();
                     if let Ok(mut s) = shared.lock() {
+                        s.bulk_left = 0;
                         s.reconnects += 1;
                         s.sync_left = 0;
                         s.error = Some("Se perdió la conexión con la mesa; reconectando…".into());
@@ -514,20 +544,36 @@ fn run(
                 publish(status, target, meter_variant, &shared);
             }
             // Comprobación de los cambios enviados: se lee el valor de vuelta y se reenvía si no coincide.
+            // Carga masiva (escena): se envía a ritmo moderado y cada cambio entra en la comprobación.
+            for _ in 0..24 {
+                let Some((a, v)) = bulk.pop_front() else { break };
+                send_to!(target, Msg::new(a.clone(), vec![v.clone()]));
+                pending.retain(|p| p.addr != a);
+                pending.push(Pending { addr: a, arg: v, verify_at: now + Duration::from_millis(300), eval_at: None, reply: None, tries: 0 });
+            }
+            if let Ok(mut s) = shared.lock() {
+                s.bulk_left = bulk.len();
+            }
+            let mut budget = 24usize;
             let mut i = 0;
             while i < pending.len() {
                 let p = &mut pending[i];
                 let mut remove = false;
                 if p.eval_at.is_none() && now >= p.verify_at {
-                    let addr = p.addr.clone();
-                    p.eval_at = Some(now + VERIFY_WAIT);
-                    send_to!(target, Msg::new(addr, vec![]));
+                    if budget > 0 {
+                        budget -= 1;
+                        let addr = p.addr.clone();
+                        p.eval_at = Some(now + VERIFY_WAIT);
+                        send_to!(target, Msg::new(addr, vec![]));
+                    }
                 } else if let Some(e) = p.eval_at {
                     if now >= e {
                         match p.reply.clone() {
                             Some(r) if same_value(&r, &p.arg) => remove = true,
                             _ if p.tries >= MAX_TRIES => remove = true,
+                            Some(_) if budget == 0 => {} // se reenviará en la siguiente vuelta
                             Some(_) => {
+                                budget -= 1;
                                 // La mesa no tiene lo que se envió: se reenvía.
                                 p.tries += 1;
                                 p.verify_at = now + VERIFY_AFTER;
@@ -758,6 +804,37 @@ mod tests {
         wait("la mesa acaba recibiéndolo", || fake.params.lock().unwrap().get("/ch/05/mix/fader") == Some(&Arg::F(0.6)));
         wait("la app lo ve confirmado", || mix.get_f32("/ch/05/mix/fader") == Some(0.6));
         assert!(mix.state().resends >= 2);
+    }
+
+    #[test]
+    fn una_escena_entera_llega_a_la_mesa_aunque_se_pierdan_paquetes() {
+        let fake = FakeMixer::start();
+        let mix = client(&fake, vec![]);
+        wait("conexión", || mix.status() == Status::Connected);
+        fake.drop_sets.store(5, Ordering::Relaxed); // se pierden 5 cambios por el camino
+        let items: Vec<(String, Arg)> = (0..200).map(|i| (format!("/ch/01/test/{i}"), Arg::F(0.3 + i as f32 / 400.0))).collect();
+        mix.apply(items.clone());
+        // El estado local ya lo refleja al instante.
+        assert_eq!(mix.get_f32("/ch/01/test/199"), Some(0.3 + 199.0 / 400.0));
+        let t0 = Instant::now();
+        loop {
+            let missing: Vec<String> = {
+                let p = fake.params.lock().unwrap();
+                items.iter().filter(|(a, v)| p.get(a) != Some(v)).map(|(a, _)| a.clone()).collect()
+            };
+            if missing.is_empty() {
+                break;
+            }
+            if t0.elapsed() > Duration::from_secs(4) {
+                panic!("faltan {} de {}; ejemplo {:?}; estado {:?}", missing.len(), items.len(), &missing[..missing.len().min(3)], {
+                    let st = mix.state();
+                    (st.bulk_left, st.resends, st.tx, st.rx)
+                });
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        wait("termina el envío", || mix.state().bulk_left == 0);
+        assert!(mix.state().resends >= 1, "debió reenviar lo perdido");
     }
 
     #[test]

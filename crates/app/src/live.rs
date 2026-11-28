@@ -37,6 +37,9 @@ pub struct Live {
     pub loaded: bool,
     pub want: Option<Want>,
     pub used_outs: Vec<usize>,
+    /// Última canción de la que ya se envió (o se descartó) la escena.
+    pub last_scene_cur: Option<usize>,
+    pub scene_msg: String,
 }
 
 fn plan_of(t: &Transition) -> Plan {
@@ -225,6 +228,8 @@ impl App {
             loaded: false,
             want: Some(Want { first: start_idx, mode: PosMode::Reset { play }, seek_before_b }),
             used_outs: vec![],
+            last_scene_cur: None,
+            scene_msg: String::new(),
         });
     }
 
@@ -259,6 +264,28 @@ impl App {
             }
             if pos >= a_end + rate / 50 && pos >= b_start {
                 live.want = Some(Want { first: live.win_first + 1, mode: PosMode::Rebase(b_start), seek_before_b: None });
+            }
+        }
+        // Escena de mesa: se envía al empezar cada canción (y se reintenta si la mesa aún no estaba).
+        if live.loaded && live.want.is_none() {
+            let cur = live.win_first + self.live_slot(&live, &set);
+            if live.last_scene_cur != Some(cur) {
+                if let Some(it) = set.items.get(cur) {
+                    let song = self.lib.song(it.song_id);
+                    let has_scene = song.map(|s| s.scene.is_some() && s.scene_auto).unwrap_or(false);
+                    if !has_scene {
+                        live.last_scene_cur = Some(cur);
+                        live.scene_msg = "Sin escena de mesa en esta canción".into();
+                    } else {
+                        match self.send_scene(it.song_id) {
+                            Ok(n) => {
+                                live.last_scene_cur = Some(cur);
+                                live.scene_msg = format!("Escena enviada a la mesa ({n} valores)");
+                            }
+                            Err(e) => live.scene_msg = format!("Escena pendiente: {e}"),
+                        }
+                    }
+                }
             }
         }
         // Solo se conservan preparadas las canciones de la ventana y las que se están cargando:

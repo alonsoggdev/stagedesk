@@ -6,6 +6,7 @@ mod live_ui;
 mod loader;
 mod midi_ui;
 mod mixer_ui;
+mod scene_ui;
 mod setlist_ui;
 mod strip_ui;
 mod stretchjob;
@@ -863,6 +864,9 @@ impl App {
         let map = original.tempo_map();
         let pos_beat = map.beat_at_time(pos);
         let mut tab = self.tab;
+        let (xr_connected, xr_snap) = if tab == Tab::Pistas { self.xr_snapshot() } else { (false, None) };
+        let mut scene_send = false;
+        let mut scene_notice: Option<String> = None;
         let mut arr = std::mem::take(&mut self.arr);
         let mut arr_out = arrange::ArrOut::default();
 
@@ -998,12 +1002,24 @@ impl App {
                 s.sections.remove(i);
             }
             ui.add_space(12.0);
+            let act = scene_ui::scene_editor(ui, &mut s, xr_connected, xr_snap.as_ref(), &mut scene_notice);
+            scene_send |= act.send;
+            ui.add_space(12.0);
             ui.label("Notas");
             ui.add(egui::TextEdit::multiline(&mut s.notes).desired_rows(3).desired_width(f32::INFINITY));
         });
 
         self.tab = tab;
         self.arr = arr;
+        if let Some(n) = scene_notice {
+            self.notice = Some(n);
+        }
+        if scene_send {
+            match self.send_scene(id) {
+                Ok(n) => self.notice = Some(format!("Escena enviada a la mesa ({n} valores).")),
+                Err(e) => self.notice = Some(e),
+            }
+        }
         if arr_out.undo {
             self.undo_edit();
             return;

@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 
 pub mod clips;
 pub mod midi;
+pub mod scene;
 pub mod setlist;
 pub mod tempo;
 pub use clips::ClipDef;
+pub use scene::{Scene, SceneValue};
 pub use setlist::{SetItem, Setlist, TransKind, Transition};
 pub use tempo::{TempoMap, TempoPoint};
 
@@ -125,6 +127,10 @@ pub struct Song {
     pub sections: Vec<Section>,
     /// Cambios de tempo respecto a `bpm` (el tempo original de los stems).
     pub tempo: Vec<TempoPoint>,
+    /// Estado de la mesa que se envía al cargar la canción en directo.
+    pub scene: Option<Scene>,
+    /// Enviar la escena automáticamente al empezar la canción en directo.
+    pub scene_auto: bool,
     pub notes: String,
 }
 
@@ -139,6 +145,8 @@ impl Default for Song {
             tracks: vec![],
             sections: vec![],
             tempo: vec![],
+            scene: None,
+            scene_auto: true,
             notes: String::new(),
         }
     }
