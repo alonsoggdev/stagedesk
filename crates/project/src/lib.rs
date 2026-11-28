@@ -4,7 +4,9 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub mod clips;
 pub mod tempo;
+pub use clips::ClipDef;
 pub use tempo::{TempoMap, TempoPoint};
 
 pub const FORMAT_VERSION: u32 = 1;
@@ -42,6 +44,8 @@ pub struct TrackDef {
     pub muted: bool,
     /// Si es `false`, la pista suena a su velocidad original aunque la canción cambie de tempo.
     pub follow_tempo: bool,
+    /// Trozos de audio de la pista. Vacío = el archivo entero desde el principio.
+    pub clips: Vec<ClipDef>,
 }
 
 impl Default for TrackDef {
@@ -54,6 +58,7 @@ impl Default for TrackDef {
             gain_db: 0.0,
             muted: false,
             follow_tempo: true,
+            clips: vec![],
         }
     }
 }
