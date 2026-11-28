@@ -4,15 +4,18 @@ mod arrange;
 mod live;
 mod live_ui;
 mod loader;
+mod midi_ui;
 mod setlist_ui;
 mod stretchjob;
 mod tempo_ui;
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
 use loader::Wav;
+use stagedeck_engine::midi::MidiHub;
 use stagedeck_engine::{devices, wav as wavio, Click, Options, Player, Song as EngineSong, Track};
 use std::sync::Arc;
 use stagedeck_project::clips::merge_contiguous;
+use stagedeck_project::midi::PedalState;
 use stagedeck_project::{resolve_path, store_path, ClipDef, Library, Section, Song, TrackDef};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -52,7 +55,7 @@ fn main() -> eframe::Result {
         opts,
         Box::new(|cc| {
             cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
-            Ok(Box::new(App::new()))
+            Ok(Box::new(App::new(cc.egui_ctx.clone())))
         }),
     )
 }
@@ -112,6 +115,11 @@ struct App {
     /// Hay que reconstruir lo que suena; el valor dice si se conserva la posición.
     need_sync: Option<bool>,
 
+    midi: Option<MidiHub>,
+    pedal: PedalState,
+    show_midi: bool,
+    midi_learn: Option<usize>,
+    midi_log: std::collections::VecDeque<String>,
     mode: Mode,
     bank_tab: BankTab,
     selected_set: Option<u64>,
@@ -132,7 +140,7 @@ struct App {
 }
 
 impl App {
-    fn new() -> Self {
+    fn new(ctx: egui::Context) -> Self {
         let (tx, rx) = channel();
         let (stx, srx) = channel();
         let default_path = data_dir().join("biblioteca.json");
@@ -187,6 +195,11 @@ impl App {
             stx,
             srx,
             need_sync: None,
+            midi: None,
+            pedal: PedalState::default(),
+            show_midi: false,
+            midi_learn: None,
+            midi_log: std::collections::VecDeque::new(),
             mode: Mode::Edit,
             bank_tab: BankTab::Songs,
             selected_set: None,
@@ -206,6 +219,9 @@ impl App {
         };
         app.open_engine();
         app.need_sync = Some(false);
+        let wake_ctx = ctx.clone();
+        app.midi = Some(MidiHub::start(Arc::new(move || wake_ctx.request_repaint())));
+        app.midi_apply();
         app
     }
 
@@ -279,6 +295,7 @@ impl App {
                 let _ = std::fs::write(data_dir().join("ultima.txt"), self.lib_path.to_string_lossy().as_bytes());
                 self.open_engine();
                 self.need_sync = Some(false);
+                self.midi_apply();
             }
             Err(e) => self.notice = Some(format!("{e:#}")),
         }
@@ -719,6 +736,9 @@ impl App {
                     _ => self.notice = Some("Crea primero una setlist con canciones (pestaña Setlists).".into()),
                 }
             }
+            if ui.button("MIDI").on_hover_text("Pedal y control por MIDI").clicked() {
+                self.show_midi = !self.show_midi;
+            }
             if ui.button("Audio").clicked() {
                 self.show_audio = !self.show_audio;
                 self.device_names = devices::output_names(None);
@@ -732,6 +752,8 @@ impl App {
                     ("✔ guardado", Color32::from_rgb(110, 190, 120))
                 };
                 ui.label(RichText::new(txt).color(col));
+                let (chip, ccol) = self.midi_chip();
+                ui.label(RichText::new(chip).color(ccol));
             });
         });
     }
@@ -1312,6 +1334,7 @@ impl eframe::App for App {
 
         self.poll_loader();
         self.poll_stretch();
+        self.midi_poll();
         // Mientras se arrastra o se escribe no se recalcula nada: se espera a que pare la edición.
         if self.mode == Mode::Edit && self.last_change.elapsed() >= Duration::from_millis(350) {
             self.sync_engine(ctx);
@@ -1429,6 +1452,7 @@ impl eframe::App for App {
         if self.mode == Mode::Live {
             egui::CentralPanel::default().show(ui, |ui| self.live_screen(ui));
             self.audio_window(&ctx);
+            self.midi_window(&ctx);
             return;
         }
 
@@ -1444,6 +1468,7 @@ impl eframe::App for App {
         });
 
         self.audio_window(&ctx);
+        self.midi_window(&ctx);
         self.delete_dialog(&ctx);
     }
 

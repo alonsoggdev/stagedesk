@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub mod clips;
+pub mod midi;
 pub mod setlist;
 pub mod tempo;
 pub use clips::ClipDef;
@@ -160,6 +161,7 @@ impl Song {
 pub struct Library {
     pub version: u32,
     pub audio: AudioSettings,
+    pub midi: midi::MidiSettings,
     pub songs: Vec<Song>,
     pub setlists: Vec<Setlist>,
     next_id: u64,
@@ -171,6 +173,7 @@ impl Default for Library {
         Self {
             version: FORMAT_VERSION,
             audio: AudioSettings::default(),
+            midi: midi::MidiSettings::default(),
             songs: vec![],
             setlists: vec![],
             next_id: 1,

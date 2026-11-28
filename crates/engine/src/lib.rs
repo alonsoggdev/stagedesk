@@ -6,6 +6,7 @@
 //! reserva memoria ni usa bloqueos.
 
 pub mod devices;
+pub mod midi;
 pub mod player;
 pub mod stretch;
 pub mod transition;
