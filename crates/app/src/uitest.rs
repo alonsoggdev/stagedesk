@@ -1,0 +1,186 @@
+//! Pruebas de la interfaz sin ventana: se dibujan fotogramas de verdad con egui (sin pantalla) por todas
+//! las pantallas, para cazar bloqueos, pánicos y consumos de memoria descontrolados.
+
+use super::*;
+use std::sync::mpsc;
+
+struct H {
+    app: App,
+    ctx: egui::Context,
+    t: f64,
+    size: egui::Vec2,
+}
+
+impl H {
+    fn new() -> Self {
+        let ctx = egui::Context::default();
+        eprintln!("[ui] creando la app");
+        let app = App::new(ctx.clone());
+        eprintln!("[ui] app creada");
+        H { app, ctx, t: 0.0, size: egui::vec2(1280.0, 800.0) }
+    }
+
+    /// Dibuja `n` fotogramas (con la lógica entre medias) y comprueba que ninguno tarde de más.
+    fn frames(&mut self, n: usize, what: &str) {
+        eprintln!("[ui] {what} ({n} fotogramas)");
+        for _ in 0..n {
+            let t0 = Instant::now();
+            self.t += 1.0 / 30.0;
+            self.app.tick(&self.ctx);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+                time: Some(self.t),
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let _ = self.ctx.run_ui(input, |ui| app.draw(ui));
+            let ms = t0.elapsed().as_millis();
+            assert!(ms < 3000, "un fotograma tardó {ms} ms en «{what}»");
+        }
+    }
+
+    fn wait_for(&mut self, what: &str, secs: u64, f: impl Fn(&App) -> bool) {
+        let t0 = Instant::now();
+        while !f(&self.app) {
+            assert!(t0.elapsed() < Duration::from_secs(secs), "tiempo agotado esperando: {what}");
+            self.frames(1, what);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+}
+
+#[test]
+fn la_interfaz_se_dibuja_en_todas_las_pantallas_sin_bloquearse() {
+    let tmp = std::env::temp_dir().join(format!("sd-uitest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::env::set_var("USERPROFILE", &tmp);
+    std::env::set_var("HOME", &tmp);
+
+    let (tx, rx) = mpsc::channel();
+    let tmp2 = tmp.clone();
+    std::thread::spawn(move || {
+        let r = std::panic::catch_unwind(move || {
+            let mut h = H::new();
+            // 1. Arranque con la biblioteca vacía, en tres tamaños de ventana.
+            h.frames(40, "arranque");
+            h.size = egui::vec2(900.0, 560.0);
+            h.frames(10, "ventana pequeña");
+            h.size = egui::vec2(2560.0, 1440.0);
+            h.frames(10, "ventana grande");
+            h.size = egui::vec2(1280.0, 800.0);
+
+            // 2. Una canción con audio, tempo y secciones.
+            let stems = tmp2.join("stems");
+            stagedeck_engine::testgen::generate(&stems, 120.0, 12.0, 48_000).unwrap();
+            let id = h.app.lib.add_song(Song { name: "Prueba".into(), bpm: 120.0, ..Default::default() });
+            {
+                let s = h.app.lib.song_mut(id).unwrap();
+                for f in ["1-bombo.wav", "4-sintes.wav"] {
+                    let p = stems.join(f);
+                    let info = wavio::probe(&p).unwrap();
+                    s.add_track(p.display().to_string().replace('\\', "/"), info.channels);
+                }
+                s.sections.push(Section { name: "Estribillo".into(), beat: 8.0, ..Default::default() });
+                s.tempo.push(stagedeck_project::TempoPoint { beat: 8.0, bpm: 100.0, ramp: true });
+            }
+            h.app.select(Some(id));
+            h.app.touch();
+            h.frames(5, "canción cargándose");
+            h.wait_for("la canción cargada y estirada", 60, |a| a.need_sync.is_none() && a.pending.is_empty() && a.stretch_pending.is_empty());
+            h.frames(30, "pestaña pistas con audio");
+            h.app.tab = Tab::Arreglo;
+            h.frames(30, "pestaña arreglo");
+            h.app.arr.ppb = 40.0;
+            h.frames(10, "arreglo con zoom");
+            h.app.tab = Tab::Pistas;
+
+            // 3. Ventanas auxiliares.
+            h.app.show_audio = true;
+            h.app.show_midi = true;
+            h.app.show_mcp = true;
+            h.app.upd.show = true;
+            h.frames(20, "ventanas auxiliares");
+            h.app.show_audio = false;
+            h.app.show_midi = false;
+            h.app.show_mcp = false;
+            h.app.upd.show = false;
+
+            // 4. Setlists y directo.
+            let id2 = h.app.lib.add_song(Song { name: "Segunda".into(), bpm: 120.0, ..Default::default() });
+            let sl = h.app.lib.add_setlist(stagedeck_project::Setlist {
+                name: "Set".into(),
+                items: vec![
+                    stagedeck_project::SetItem { song_id: id, transition: stagedeck_project::Transition::with_kind(stagedeck_project::TransKind::Crossfade) },
+                    stagedeck_project::SetItem { song_id: id2, transition: Default::default() },
+                ],
+                ..Default::default()
+            });
+            h.app.selected_set = Some(sl);
+            h.app.bank_tab = BankTab::Sets;
+            h.frames(20, "editor de setlists");
+            h.app.bank_tab = BankTab::Songs;
+            if h.app.engine.is_some() {
+                h.app.enter_live(sl, 0, false, None);
+                h.wait_for("el directo cargado", 90, |a| a.live.as_ref().map(|l| l.loaded && l.want.is_none()).unwrap_or(false));
+                h.frames(30, "pantalla de directo");
+                h.app.exit_live();
+                h.frames(10, "salida del directo");
+            }
+
+            // 5. Mesa.
+            h.app.mode = Mode::Mixer;
+            h.frames(20, "pantalla de la mesa");
+            for t in [strip_ui::StripTab::Preamp, strip_ui::StripTab::Gate, strip_ui::StripTab::Dyn, strip_ui::StripTab::Eq, strip_ui::StripTab::Sends, strip_ui::StripTab::Config, strip_ui::StripTab::Fx] {
+                h.app.strip_tab = t;
+                h.frames(8, "detalle de tira");
+            }
+            h.app.mix_sel = Some((StripKind::Bus, 2));
+            h.frames(8, "detalle de bus");
+            h.app.mix_sel = Some((StripKind::Main, 1));
+            h.frames(8, "detalle del principal");
+            h.app.mode = Mode::Edit;
+
+            // 6. Bloqueo y resto.
+            h.app.locked = true;
+            h.frames(10, "edición bloqueada");
+            h.app.locked = false;
+            h.app.looping = true;
+            h.frames(5, "final");
+
+            // 7. Regresión: arranque con una biblioteca ya guardada y una canción seleccionada. Antes, los
+            //    primeros fotogramas (antes de cargar la canción) intentaban dibujar billones de compases.
+            drop(h);
+            let tmp3 = tmp2.join("segunda");
+            std::fs::create_dir_all(tmp3.join("StageDeck")).unwrap();
+            std::env::set_var("USERPROFILE", &tmp3);
+            std::env::set_var("HOME", &tmp3);
+            let mut lib = Library::default();
+            let mut song = Song { name: "Guardada".into(), bpm: 120.0, ..Default::default() };
+            for f in ["1-bombo.wav", "4-sintes.wav"] {
+                let p = stems.join(f);
+                let info = wavio::probe(&p).unwrap();
+                song.add_track(p.display().to_string().replace('\\', "/"), info.channels);
+            }
+            song.tempo.push(stagedeck_project::TempoPoint { beat: 8.0, bpm: 100.0, ramp: false });
+            lib.add_song(song);
+            lib.save(&tmp3.join("StageDeck").join("biblioteca.json")).unwrap();
+            let mut h2 = H::new();
+            assert!(h2.app.selected.is_some(), "la canción guardada debe quedar seleccionada");
+            if let Some(e) = &h2.app.engine {
+                assert_eq!(e.shared.total_frames.load(Relaxed), 0, "el motor sin canción debe tener duración 0");
+            }
+            h2.frames(12, "primer arranque con biblioteca guardada");
+            h2.wait_for("la canción guardada cargada", 60, |a| a.need_sync.is_none() && a.pending.is_empty() && a.stretch_pending.is_empty());
+            h2.frames(10, "canción guardada ya cargada");
+            true
+        });
+        let _ = tx.send(r.map_err(|e| e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "pánico".into())));
+    });
+    match rx.recv_timeout(Duration::from_secs(75)) {
+        Ok(Ok(_)) => {}
+        Ok(Err(m)) => panic!("la interfaz falló: {m}"),
+        Err(_) => panic!("la interfaz se quedó bloqueada (más de 75 s)"),
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}

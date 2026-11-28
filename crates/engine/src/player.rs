@@ -620,6 +620,18 @@ fn build<T: SizedSample + FromSample<f32> + Send + 'static>(
         .map_err(|e| anyhow!("No se pudo abrir el flujo de audio: {e}"))
 }
 
+/// Duración inicial del programa. Sin pistas: una pasada del tono de prueba, o «sin fin» solo si hay un
+/// clic suelto (modo de pruebas por línea de comandos). Sin nada de eso, 0: una app que abre el dispositivo
+/// sin canción no debe creer que hay horas de música (la interfaz dibuja la línea de tiempo con ese dato).
+pub fn initial_total(tracks_total: u64, tone_secs: Option<f64>, click_only: bool, rate: u32, nch: usize) -> u64 {
+    match (tracks_total, tone_secs) {
+        (0, Some(secs)) => (secs * rate as f64) as u64 * nch as u64,
+        (0, None) if click_only => u64::MAX / 4,
+        (0, None) => 0,
+        (t, _) => t,
+    }
+}
+
 impl Player {
     /// Abre el dispositivo y arranca la reproducción (en pausa si `start_paused`).
     pub fn start(
@@ -721,12 +733,7 @@ impl Player {
         let nch = cfg.channels as usize;
 
         let total = tracks.iter().map(|t| t.frames() as u64).max().unwrap_or(0);
-        let total = match (total, tone_secs) {
-            // Prueba de tono: una sola pasada por todos los canales.
-            (0, Some(secs)) => (secs * rate as f64) as u64 * nch as u64,
-            (0, None) => u64::MAX / 4,
-            (t, _) => t,
-        };
+        let total = initial_total(total, tone_secs, click.is_some(), rate, nch);
         let shared = Arc::new(Shared::new(nch, rate, total, !start_paused, looping));
         let (tx, rx) = rtrb::RingBuffer::<Swap>::new(8);
         let (garbage_tx, garbage_rx) = rtrb::RingBuffer::<Program>::new(16);
@@ -1088,5 +1095,14 @@ mod tests {
         #[cfg(not(debug_assertions))]
         assert!(per_block_us < 3_000.0, "{per_block_us} µs por bloque de 10 ms");
         let _ = per_block_us;
+    }
+
+    #[test]
+    fn un_motor_abierto_sin_cancion_tiene_duracion_cero() {
+        // Regresión: antes valía u64::MAX/4 y la interfaz intentaba dibujar billones de compases.
+        assert_eq!(initial_total(0, None, false, 48_000, 18), 0);
+        assert_eq!(initial_total(0, None, true, 48_000, 2), u64::MAX / 4); // clic suelto (audiotest)
+        assert_eq!(initial_total(0, Some(2.0), false, 48_000, 18), 2 * 48_000 * 18); // prueba de tono
+        assert_eq!(initial_total(123_456, None, false, 48_000, 2), 123_456);
     }
 }

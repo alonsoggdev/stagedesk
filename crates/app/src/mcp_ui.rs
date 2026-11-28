@@ -27,7 +27,7 @@ impl App {
             changed |= ui.checkbox(&mut self.lib.mcp.enabled, "Permitir el control desde Claude").changed();
             if let Some(c) = &self.control {
                 c.set_enabled(self.lib.mcp.enabled);
-                let (port, calls, recent) = c.info.lock().map(|i| (c.port().max(i.port), i.calls, i.recent.clone())).unwrap_or_default();
+                let (port, calls, recent) = c.info.lock().map(|i| (i.port, i.calls, i.recent.clone())).unwrap_or_default();
                 ui.label(
                     RichText::new(format!("Escucha solo en este ordenador (127.0.0.1:{port}) con un token secreto distinto en cada arranque · {calls} órdenes recibidas"))
                         .weak()

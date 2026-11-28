@@ -117,9 +117,10 @@ pub fn arrangement(ui: &mut egui::Ui, s: &mut Song, st: &mut ArrState, cx: &ArrC
         .iter()
         .flat_map(|t| t.clips.iter().map(|c| c.end()))
         .fold(64.0f64, f64::max)
+        .min(100_000.0)
         + 16.0;
     let ppb = st.ppb;
-    let width = (end_beat as f32 * ppb).max(ui.available_width() - 130.0);
+    let width = (end_beat as f32 * ppb).max(ui.available_width() - 130.0).min(200_000.0);
     let height = RULER_H + LANE_H * s.tracks.len() as f32;
 
     ui.horizontal_top(|ui| {
@@ -357,7 +358,8 @@ fn canvas(
                 let mid = r.center().y;
                 let half = r.height() * 0.45;
                 let mut px = 0.0f32;
-                while px < r.width() {
+                let wmax = r.width().min(8192.0);
+                while px < wmax {
                     let beat_in_clip = (px / ppb) as f64;
                     let src_secs = (c.src_beat + beat_in_clip) * 60.0 / s.bpm;
                     let idx = ((src_secs / secs) * ENV_BINS as f64) as usize;

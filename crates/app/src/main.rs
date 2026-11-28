@@ -54,6 +54,18 @@ fn fmt_time(secs: f64) -> String {
 }
 
 fn main() -> eframe::Result {
+    // Los errores graves se anotan en ~/StageDeck/errores.log (además de salir por la terminal).
+    std::panic::set_hook(Box::new(|info| {
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let line = format!("[{}] v{} {}
+", safety::backup_name(secs).trim_start_matches("biblioteca-").trim_end_matches(".json"), env!("CARGO_PKG_VERSION"), info);
+        eprint!("{line}");
+        let _ = std::fs::create_dir_all(data_dir());
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("errores.log")) {
+            use std::io::Write;
+            let _ = f.write_all(line.as_bytes());
+        }
+    }));
     // Modo sin ventana: la lógica de la app y el servidor de control, sin interfaz (para pruebas).
     if std::env::args().any(|a| a == "--headless") {
         let ctx = egui::Context::default();
@@ -1138,7 +1150,8 @@ impl App {
     }
 
     fn timeline(&mut self, ui: &mut egui::Ui) {
-        let total = self.total_secs();
+        // Tope de seguridad: ninguna canción dura más de 24 h; un dato absurdo no debe poder colgar el dibujo.
+        let total = self.total_secs().min(24.0 * 3600.0);
         let pos = self.pos_secs();
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 74.0), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
@@ -1160,9 +1173,10 @@ impl App {
             let mid = rect.center().y;
             let half = rect.height() * 0.46;
             let n = env.len();
-            for px in 0..rect.width() as usize {
-                let a = px * n / rect.width() as usize;
-                let b = (((px + 1) * n / rect.width() as usize).max(a + 1)).min(n);
+            let wpx = (rect.width().min(8192.0)) as usize;
+            for px in 0..wpx {
+                let a = px * n / wpx.max(1);
+                let b = (((px + 1) * n / wpx.max(1)).max(a + 1)).min(n);
                 let pk = env[a..b].iter().fold(0f32, |m, v| m.max(*v)).min(1.0);
                 let h = pk.sqrt() * half;
                 let x = rect.left() + px as f32;
@@ -1173,8 +1187,9 @@ impl App {
         if let Some(s) = self.selected.and_then(|id| self.lib.song(id)) {
             let map = s.tempo_map();
             let bpb = s.beats_per_bar.max(1) as f64;
-            let bars = (map.beat_at_time(total) / bpb) as usize + 1;
-            let step = [1usize, 2, 4, 8, 16, 32, 64].into_iter().find(|st| (bars / st) as f32 <= rect.width() / 28.0).unwrap_or(128);
+            let bars = ((map.beat_at_time(total) / bpb) as usize + 1).min(50_000);
+            let max_marks = (rect.width().clamp(1.0, 8192.0) / 28.0).max(1.0) as usize;
+            let step = bars.div_ceil(max_marks).max(1).next_power_of_two();
             for b in (0..bars).step_by(step) {
                 let x = x_of(map.time_at_beat(b as f64 * bpb));
                 painter.line_segment([egui::pos2(x, rect.bottom() - 10.0), egui::pos2(x, rect.bottom())], Stroke::new(1.0, Color32::from_gray(110)));
@@ -1485,12 +1500,9 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.tick(ctx);
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl App {
+    /// Dibuja un fotograma de toda la interfaz.
+    pub(crate) fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
 
         self.guard_close(&ctx);
@@ -1619,6 +1631,16 @@ impl eframe::App for App {
         self.update_window(&ctx);
         self.delete_dialog(&ctx);
     }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tick(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
 
     fn on_exit(&mut self) {
         self.control = None; // borra el token
@@ -1627,3 +1649,6 @@ impl eframe::App for App {
         }
     }
 }
+
+#[cfg(test)]
+mod uitest;
