@@ -87,7 +87,9 @@ fn la_interfaz_se_dibuja_en_todas_las_pantallas_sin_bloquearse() {
             h.app.select(Some(id));
             h.app.touch();
             h.frames(5, "canción cargándose");
-            h.wait_for("la canción cargada y estirada", 60, |a| a.need_sync.is_none() && a.pending.is_empty() && a.stretch_pending.is_empty());
+            if h.app.engine.is_some() {
+                h.wait_for("la canción cargada y estirada", 60, |a| a.need_sync.is_none() && a.pending.is_empty() && a.stretch_pending.is_empty());
+            }
             h.frames(30, "pestaña pistas con audio");
             h.app.tab = Tab::Arreglo;
             h.frames(30, "pestaña arreglo");
@@ -171,7 +173,9 @@ fn la_interfaz_se_dibuja_en_todas_las_pantallas_sin_bloquearse() {
                 assert_eq!(e.shared.total_frames.load(Relaxed), 0, "el motor sin canción debe tener duración 0");
             }
             h2.frames(12, "primer arranque con biblioteca guardada");
-            h2.wait_for("la canción guardada cargada", 60, |a| a.need_sync.is_none() && a.pending.is_empty() && a.stretch_pending.is_empty());
+            if h2.app.engine.is_some() {
+                h2.wait_for("la canción guardada cargada", 60, |a| a.need_sync.is_none() && a.pending.is_empty() && a.stretch_pending.is_empty());
+            }
             h2.frames(10, "canción guardada ya cargada");
             true
         });

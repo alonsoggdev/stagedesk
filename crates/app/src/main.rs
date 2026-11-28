@@ -321,6 +321,11 @@ impl App {
 
     fn open_engine(&mut self) {
         self.engine = None; // libera el dispositivo antes de reabrirlo
+        if std::env::var_os("STAGEDECK_NO_AUDIO").is_some() {
+            // Para pruebas en máquinas sin tarjeta de sonido (por ejemplo el CI).
+            self.engine_err = Some("Modo sin audio (STAGEDECK_NO_AUDIO)".into());
+            return;
+        }
         self.overview = None;
         let a = self.lib.audio.clone();
         let device = (!a.device.is_empty()).then(|| a.device.clone());
