@@ -1,10 +1,13 @@
 //! StageDeck — fase 2: banco de canciones y reproducción.
 
 mod loader;
+mod stretchjob;
+mod tempo_ui;
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
 use loader::Wav;
 use stagedeck_engine::{devices, wav as wavio, Click, Options, Player, Song as EngineSong, Track};
+use std::sync::Arc;
 use stagedeck_project::{resolve_path, store_path, Library, Section, Song};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -75,6 +78,11 @@ struct App {
     pending: HashSet<PathBuf>,
     tx: Sender<loader::Done>,
     rx: Receiver<loader::Done>,
+    /// Audio ya estirado: (archivo, huella del mapa de tempo) -> datos.
+    stretched: HashMap<(PathBuf, u64), Arc<Vec<f32>>>,
+    stretch_pending: HashSet<(PathBuf, u64)>,
+    stx: Sender<stretchjob::Done>,
+    srx: Receiver<stretchjob::Done>,
     /// Hay que reconstruir lo que suena; el valor dice si se conserva la posición.
     need_sync: Option<bool>,
 
@@ -88,6 +96,7 @@ struct App {
 impl App {
     fn new() -> Self {
         let (tx, rx) = channel();
+        let (stx, srx) = channel();
         let default_path = data_dir().join("biblioteca.json");
         let lib_path = std::fs::read_to_string(data_dir().join("ultima.txt"))
             .ok()
@@ -132,6 +141,10 @@ impl App {
             pending: HashSet::new(),
             tx,
             rx,
+            stretched: HashMap::new(),
+            stretch_pending: HashSet::new(),
+            stx,
+            srx,
             need_sync: None,
             looping: false,
             meters: vec![],
@@ -208,6 +221,7 @@ impl App {
                 self.selected = self.lib.songs.first().map(|s| s.id);
                 self.cache.clear();
                 self.errors.clear();
+                self.stretched.clear();
                 self.notice = None;
                 let _ = std::fs::create_dir_all(data_dir());
                 let _ = std::fs::write(data_dir().join("ultima.txt"), self.lib_path.to_string_lossy().as_bytes());
@@ -225,6 +239,7 @@ impl App {
         // Las rutas relativas dependían de la carpeta anterior: hay que recargar los stems.
         self.cache.clear();
         self.errors.clear();
+        self.stretched.clear();
         self.need_sync = Some(true);
     }
 
@@ -264,6 +279,18 @@ impl App {
         }
     }
 
+    fn poll_stretch(&mut self) {
+        while let Ok(done) = self.srx.try_recv() {
+            self.stretch_pending.remove(&done.key);
+            match done.result {
+                Ok(d) => {
+                    self.stretched.insert(done.key, d);
+                }
+                Err(e) => self.notice = Some(format!("Estirado: {e}")),
+            }
+        }
+    }
+
     /// Lanza la carga de los stems de la canción seleccionada que aún no están en memoria.
     fn ensure_loaded(&mut self, ctx: &egui::Context) {
         let Some(song) = self.selected.and_then(|id| self.lib.song(id)) else { return };
@@ -280,12 +307,45 @@ impl App {
             }
             loader::spawn(todo, self.tx.clone(), ctx.clone());
         }
+        self.ensure_stretched(ctx);
+    }
+
+    /// Lanza el estirado de las pistas que siguen el tempo cuando la canción no suena al tempo original.
+    fn ensure_stretched(&mut self, ctx: &egui::Context) {
+        let Some(song) = self.selected.and_then(|id| self.lib.song(id)) else { return };
+        let map = song.tempo_map();
+        if map.is_identity() {
+            return;
+        }
+        let fp = map.fingerprint();
+        let rate = self.engine.as_ref().map(|e| e.shared.sample_rate).unwrap_or(self.lib.audio.rate);
+        let mut jobs = Vec::new();
+        for t in song.tracks.iter().filter(|t| t.follow_tempo) {
+            let path = resolve_path(&t.path, &self.base_dir());
+            let key = (path.clone(), fp);
+            if self.stretched.contains_key(&key) || self.stretch_pending.contains(&key) {
+                continue;
+            }
+            if let Some(w) = self.cache.get(&path) {
+                if w.rate == rate {
+                    jobs.push((key, w.data.clone(), w.channels as usize, w.rate, w.secs()));
+                }
+            }
+        }
+        for (key, data, channels, rate, secs) in jobs {
+            self.stretch_pending.insert(key.clone());
+            stretchjob::spawn(key, data, channels, rate, secs, map.clone(), self.tx_stretch(), ctx.clone());
+        }
+    }
+
+    fn tx_stretch(&self) -> Sender<stretchjob::Done> {
+        self.stx.clone()
     }
 
     /// Entrega al motor lo que hay que reproducir ahora.
     fn sync_engine(&mut self) {
         let Some(keep_pos) = self.need_sync else { return };
-        if !self.pending.is_empty() {
+        if !self.pending.is_empty() || !self.stretch_pending.is_empty() {
             return;
         }
         let Some(engine) = self.engine.as_ref() else { return };
@@ -293,26 +353,42 @@ impl App {
         let rate = engine.shared.sample_rate;
         let mut song = EngineSong::default();
         if let Some(s) = self.selected.and_then(|id| self.lib.song(id)) {
+            let map = s.tempo_map();
+            let identity = map.is_identity();
+            let fp = map.fingerprint();
             for t in &s.tracks {
                 let p = resolve_path(&t.path, &self.base_dir());
-                if let Some(w) = self.cache.get(&p) {
-                    if w.rate == rate {
-                        song.tracks.push(Track::from_arc(
-                            t.name.clone(),
-                            w.rate,
-                            w.channels as usize,
-                            w.data.clone(),
-                            &t.outs(),
-                            t.gain_linear(),
-                        ));
-                    }
+                let Some(w) = self.cache.get(&p) else { continue };
+                if w.rate != rate {
+                    continue;
                 }
+                let data = if t.follow_tempo && !identity {
+                    match self.stretched.get(&(p.clone(), fp)) {
+                        Some(d) => d.clone(),
+                        None => continue,
+                    }
+                } else {
+                    w.data.clone()
+                };
+                song.tracks.push(Track::from_arc(
+                    t.name.clone(),
+                    w.rate,
+                    w.channels as usize,
+                    data,
+                    &t.outs(),
+                    t.gain_linear(),
+                ));
             }
+            let total_secs = song.total_frames() as f64 / rate as f64;
+            let last_beat = map.beat_at_time(total_secs).ceil() as usize + 1;
+            let beats: Vec<u64> =
+                (0..=last_beat).map(|b| (map.time_at_beat(b as f64) * rate as f64).round() as u64).collect();
             song.click = Some(Click {
                 bpm: s.bpm.max(1.0),
                 out: self.lib.audio.click_out.max(1) - 1,
                 gain: self.lib.audio.click_gain,
                 beats_per_bar: s.beats_per_bar.max(1),
+                beats: Some(Arc::new(beats)),
             });
         }
         if let Err(e) = engine.load_song(song, keep_pos) {
@@ -425,6 +501,7 @@ impl App {
         let mut env = vec![0f32; loader::ENV_BINS];
         if total > 0.0 {
             if let Some(s) = self.selected.and_then(|id| self.lib.song(id)) {
+                let map = s.tempo_map();
                 for t in s.tracks.iter().filter(|t| !t.muted) {
                     let Some(w) = self.cache.get(&self.track_path(&t.path)) else { continue };
                     let len = w.secs();
@@ -433,7 +510,9 @@ impl App {
                     }
                     for (i, slot) in env.iter_mut().enumerate() {
                         let time = i as f64 / loader::ENV_BINS as f64 * total;
-                        let idx = (time / len * loader::ENV_BINS as f64) as usize;
+                        // Segundo del audio original que suena en ese instante.
+                        let src_time = if t.follow_tempo { map.beat_at_time(time) * 60.0 / map.bpm0() } else { time };
+                        let idx = (src_time / len * loader::ENV_BINS as f64) as usize;
                         if idx < loader::ENV_BINS {
                             *slot = slot.max(w.env[idx]);
                         }
@@ -567,14 +646,17 @@ impl App {
         let mut add_stems = false;
         let mut delete = false;
         let pos = self.pos_secs();
+        let map = original.tempo_map();
+        let pos_beat = map.beat_at_time(pos);
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Nombre");
                 ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(280.0));
                 ui.add_space(12.0);
-                ui.label("Tempo");
-                ui.add(egui::DragValue::new(&mut s.bpm).range(20.0..=300.0).speed(0.1).suffix(" bpm"));
+                ui.label("Tempo original");
+                ui.add(egui::DragValue::new(&mut s.bpm).range(20.0..=300.0).speed(0.1).suffix(" bpm"))
+                    .on_hover_text("El tempo al que se grabaron los stems");
                 ui.label("Compás");
                 ui.add(egui::DragValue::new(&mut s.beats_per_bar).range(1..=16).suffix(" tiempos"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -593,8 +675,8 @@ impl App {
                 ui.label(RichText::new("(o arrastra WAV a la ventana)").weak());
             });
             let mut remove = None;
-            egui::Grid::new("tracks").num_columns(7).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
-                for h in ["Mute", "Nombre", "Archivo", "Salida", "Canales", "Ganancia", ""] {
+            egui::Grid::new("tracks").num_columns(8).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
+                for h in ["Mute", "Nombre", "Archivo", "Salida", "Canales", "Ganancia", "Sigue tempo", ""] {
                     ui.label(RichText::new(h).weak());
                 }
                 ui.end_row();
@@ -631,6 +713,8 @@ impl App {
                             ui.selectable_value(&mut t.out_count, 2, "Estéreo");
                         });
                     ui.add(egui::DragValue::new(&mut t.gain_db).range(-60.0..=12.0).speed(0.1).suffix(" dB"));
+                    ui.checkbox(&mut t.follow_tempo, "")
+                        .on_hover_text("Si se desmarca, esta pista suena a su velocidad original aunque cambie el tempo");
                     if ui.button("✖").on_hover_text("Quitar pista").clicked() {
                         remove = Some(i);
                     }
@@ -645,26 +729,33 @@ impl App {
             }
 
             ui.add_space(12.0);
+            tempo_ui::tempo_editor(ui, &mut s, pos_beat);
+
+            ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.heading("Secciones");
                 if ui.button("＋ Sección en la posición actual").clicked() {
                     let n = s.sections.len() + 1;
-                    s.sections.push(Section { name: format!("Sección {n}"), start_s: (pos * 10.0).round() / 10.0 });
+                    s.sections.push(Section {
+                        name: format!("Sección {n}"),
+                        beat: (pos_beat * 4.0).round() / 4.0,
+                        ..Default::default()
+                    });
                 }
             });
             let mut rm = None;
-            let bar_s = 60.0 / s.bpm.max(1.0) * s.beats_per_bar.max(1) as f64;
+            let bpb = s.beats_per_bar.max(1) as f64;
             egui::Grid::new("sections").num_columns(5).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
                 for (i, sec) in s.sections.iter_mut().enumerate() {
                     ui.add(egui::TextEdit::singleline(&mut sec.name).desired_width(160.0));
-                    ui.add(egui::DragValue::new(&mut sec.start_s).range(0.0..=36000.0).speed(0.05).suffix(" s"));
-                    ui.label(RichText::new(fmt_time(sec.start_s)).weak());
+                    ui.add(egui::DragValue::new(&mut sec.beat).range(0.0..=100000.0).speed(0.25).suffix(" tiempos"));
+                    ui.label(RichText::new(tempo_ui::bar_label(sec.beat, bpb)).weak());
                     ui.horizontal(|ui| {
                         if ui.button("⏵ Ir").clicked() {
-                            seek = Some(sec.start_s);
+                            seek = Some(map.time_at_beat(sec.beat));
                         }
-                        if ui.button("⌖ al compás").on_hover_text("Ajusta al compás más cercano según el tempo").clicked() {
-                            sec.start_s = (sec.start_s / bar_s).round() * bar_s;
+                        if ui.button("⌖ al compás").on_hover_text("Ajusta al compás más cercano").clicked() {
+                            sec.beat = (sec.beat / bpb).round() * bpb;
                         }
                     });
                     if ui.button("✖").clicked() {
@@ -682,7 +773,10 @@ impl App {
         });
 
         if s != original {
-            let resync = s.tracks != original.tracks || s.bpm != original.bpm || s.beats_per_bar != original.beats_per_bar;
+            let resync = s.tracks != original.tracks
+                || s.bpm != original.bpm
+                || s.beats_per_bar != original.beats_per_bar
+                || s.tempo != original.tempo;
             if let Some(slot) = self.lib.song_mut(id) {
                 *slot = s;
             }
@@ -736,11 +830,12 @@ impl App {
         }
         // Compases
         if let Some(s) = self.selected.and_then(|id| self.lib.song(id)) {
-            let bar_s = 60.0 / s.bpm.max(1.0) * s.beats_per_bar.max(1) as f64;
-            let bars = (total / bar_s) as usize + 1;
+            let map = s.tempo_map();
+            let bpb = s.beats_per_bar.max(1) as f64;
+            let bars = (map.beat_at_time(total) / bpb) as usize + 1;
             let step = [1usize, 2, 4, 8, 16, 32, 64].into_iter().find(|st| (bars / st) as f32 <= rect.width() / 28.0).unwrap_or(128);
             for b in (0..bars).step_by(step) {
-                let x = x_of(b as f64 * bar_s);
+                let x = x_of(map.time_at_beat(b as f64 * bpb));
                 painter.line_segment([egui::pos2(x, rect.bottom() - 10.0), egui::pos2(x, rect.bottom())], Stroke::new(1.0, Color32::from_gray(110)));
                 painter.text(
                     egui::pos2(x + 2.0, rect.bottom() - 11.0),
@@ -751,8 +846,18 @@ impl App {
                 );
             }
             // Secciones
+            for tp in &s.tempo {
+                let x = x_of(map.time_at_beat(tp.beat));
+                painter.text(
+                    egui::pos2(x + 3.0, rect.bottom() - 24.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("♩={:.0}", tp.bpm),
+                    egui::FontId::proportional(10.0),
+                    Color32::from_rgb(130, 200, 230),
+                );
+            }
             for sec in &s.sections {
-                let x = x_of(sec.start_s);
+                let x = x_of(map.time_at_beat(sec.beat));
                 painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], Stroke::new(1.5, Color32::from_rgb(230, 170, 60)));
                 painter.text(
                     egui::pos2(x + 3.0, rect.top() + 2.0),
@@ -798,9 +903,8 @@ impl App {
                     }
                     self.touch();
                 }
-                let beat_s = 60.0 / s.bpm.max(1.0);
                 let bpb = s.beats_per_bar.max(1) as f64;
-                let beat_index = (pos / beat_s) as u64;
+                let beat_index = s.tempo_map().beat_at_time(pos) as u64;
                 ui.label(
                     RichText::new(format!(
                         "{} / {}    compás {} · tiempo {}",
@@ -812,6 +916,10 @@ impl App {
                     .monospace()
                     .size(16.0),
                 );
+            }
+            if !self.stretch_pending.is_empty() {
+                ui.spinner();
+                ui.label(format!("Calculando estirado de {} pistas…", self.stretch_pending.len()));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.audio_badge(ui);
@@ -997,6 +1105,7 @@ impl eframe::App for App {
         self.last_frame = now;
 
         self.poll_loader();
+        self.poll_stretch();
         self.ensure_loaded(ctx);
         self.sync_engine();
         self.update_overview();

@@ -7,7 +7,8 @@
 
 pub mod devices;
 pub mod player;
+pub mod stretch;
 pub mod testgen;
 pub mod wav;
 
-pub use player::{Click, Options, Player, Shared, Song, StreamInfo, Track};
+pub use player::{Click, Clip, Item, Options, Player, Program, Shared, Song, StreamInfo, Track, MAX_ITEMS};

@@ -382,6 +382,7 @@ fn main() -> Result<()> {
                 out: a.click_out.saturating_sub(1),
                 gain: 0.5,
                 beats_per_bar: 4,
+                beats: None,
             });
             let p = Player::start(&opts(&a.dev, rate), tracks, click, None, a.looping, 0, false)?;
             print_info(&p);

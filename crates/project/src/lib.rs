@@ -4,6 +4,9 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub mod tempo;
+pub use tempo::{TempoMap, TempoPoint};
+
 pub const FORMAT_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -37,11 +40,21 @@ pub struct TrackDef {
     pub out_count: usize,
     pub gain_db: f32,
     pub muted: bool,
+    /// Si es `false`, la pista suena a su velocidad original aunque la canción cambie de tempo.
+    pub follow_tempo: bool,
 }
 
 impl Default for TrackDef {
     fn default() -> Self {
-        Self { name: String::new(), path: String::new(), out: 1, out_count: 1, gain_db: 0.0, muted: false }
+        Self {
+            name: String::new(),
+            path: String::new(),
+            out: 1,
+            out_count: 1,
+            gain_db: 0.0,
+            muted: false,
+            follow_tempo: true,
+        }
     }
 }
 
@@ -61,10 +74,19 @@ impl TrackDef {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
 pub struct Section {
     pub name: String,
+    /// Posición en tiempos de la rejilla original (no cambia al cambiar el tempo).
+    pub beat: f64,
+    /// Solo para leer bibliotecas de la fase 2 (segundos); `Library::normalize` lo convierte.
+    #[serde(skip_serializing_if = "is_zero")]
     pub start_s: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -77,6 +99,8 @@ pub struct Song {
     pub click_on: bool,
     pub tracks: Vec<TrackDef>,
     pub sections: Vec<Section>,
+    /// Cambios de tempo respecto a `bpm` (el tempo original de los stems).
+    pub tempo: Vec<TempoPoint>,
     pub notes: String,
 }
 
@@ -90,12 +114,17 @@ impl Default for Song {
             click_on: true,
             tracks: vec![],
             sections: vec![],
+            tempo: vec![],
             notes: String::new(),
         }
     }
 }
 
 impl Song {
+    pub fn tempo_map(&self) -> TempoMap {
+        TempoMap::new(self.bpm, &self.tempo)
+    }
+
     /// Primera salida libre tras las que ya usan las pistas (base 1).
     pub fn next_free_out(&self) -> usize {
         self.tracks.iter().map(|t| t.out + t.out_count.clamp(1, 2) - 1).max().unwrap_or(0) + 1
@@ -114,7 +143,7 @@ impl Song {
 
     pub fn sorted_sections(&self) -> Vec<&Section> {
         let mut v: Vec<&Section> = self.sections.iter().collect();
-        v.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
+        v.sort_by(|a, b| a.beat.total_cmp(&b.beat));
         v
     }
 }
@@ -176,10 +205,23 @@ impl Library {
         Ok(())
     }
 
+    /// Ajustes tras leer de disco (formatos antiguos).
+    pub fn normalize(&mut self) {
+        for song in &mut self.songs {
+            for sec in &mut song.sections {
+                if sec.start_s > 0.0 && sec.beat == 0.0 {
+                    sec.beat = sec.start_s * song.bpm / 60.0;
+                }
+                sec.start_s = 0.0;
+            }
+        }
+    }
+
     pub fn load(path: &Path) -> Result<Library> {
         let text = std::fs::read_to_string(path).with_context(|| format!("No se pudo leer {}", path.display()))?;
-        let lib: Library = serde_json::from_str(&text)
+        let mut lib: Library = serde_json::from_str(&text)
             .with_context(|| format!("{} no es una biblioteca de StageDeck válida", path.display()))?;
+        lib.normalize();
         if lib.version > FORMAT_VERSION {
             bail!(
                 "{} es de una versión más nueva de StageDeck (formato {}, esta app entiende hasta el {}). Actualiza la app.",
@@ -227,7 +269,7 @@ mod tests {
         let mut s = Song { name: "Tema 1".into(), bpm: 97.5, ..Default::default() };
         s.add_track("stems/1-bombo.wav".into(), 1);
         s.add_track("stems/4-sintes.wav".into(), 2);
-        s.sections.push(Section { name: "Estribillo".into(), start_s: 31.25 });
+        s.sections.push(Section { name: "Estribillo".into(), beat: 62.5, ..Default::default() });
         let id = lib.add_song(s);
         lib.add_song(Song { name: "Tema 2".into(), ..Default::default() });
         lib.save(&file).unwrap();
@@ -271,6 +313,25 @@ mod tests {
         let lib: Library = serde_json::from_str(r#"{"version":1,"songs":[{"id":3,"name":"A"}]}"#).unwrap();
         assert_eq!(lib.songs[0].bpm, 120.0);
         assert_eq!(lib.audio.click_out, 17);
+    }
+
+    #[test]
+    fn secciones_de_la_fase_2_se_convierten_a_tiempos() {
+        let mut lib: Library = serde_json::from_str(
+            r#"{"version":1,"songs":[{"id":1,"name":"A","bpm":120,"sections":[{"name":"X","start_s":10.0}]}]}"#,
+        )
+        .unwrap();
+        lib.normalize();
+        assert_eq!(lib.songs[0].sections[0].beat, 20.0);
+        assert_eq!(lib.songs[0].sections[0].start_s, 0.0);
+    }
+
+    #[test]
+    fn mapa_de_tempo_desde_la_cancion() {
+        let mut s = Song { bpm: 100.0, ..Default::default() };
+        assert!(s.tempo_map().is_identity());
+        s.tempo.push(TempoPoint { beat: 8.0, bpm: 120.0, ramp: false });
+        assert!(!s.tempo_map().is_identity());
     }
 
     #[test]
