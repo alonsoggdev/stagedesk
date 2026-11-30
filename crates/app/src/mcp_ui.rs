@@ -12,9 +12,9 @@ fn mcp_binary() -> PathBuf {
 impl App {
     pub(crate) fn mcp_chip(&self) -> (String, Color32) {
         match &self.control {
-            Some(_) if self.lib.mcp.enabled => ("Claude ●".into(), Color32::from_rgb(110, 190, 120)),
-            Some(_) => ("Claude: desactivado".into(), Color32::from_gray(140)),
-            None => ("Claude: no disponible".into(), Color32::from_gray(140)),
+            Some(_) if self.lib.mcp.enabled => ("Claude ●".into(), theme::OK),
+            Some(_) => ("Claude: desactivado".into(), theme::MUTED),
+            None => ("Claude: no disponible".into(), theme::MUTED),
         }
     }
 
@@ -37,7 +37,7 @@ impl App {
                     ui.label(RichText::new(recent.iter().rev().take(6).cloned().collect::<Vec<_>>().join("   ")).monospace().small());
                 }
             } else {
-                ui.colored_label(Color32::from_rgb(235, 140, 90), "No se pudo abrir el servidor de control.");
+                ui.colored_label(theme::AMBER, "No se pudo abrir el servidor de control.");
             }
             ui.separator();
             ui.label(RichText::new("Qué puede hacer Claude con la mesa").strong());
@@ -52,7 +52,7 @@ impl App {
             let bin = mcp_binary();
             ui.label(RichText::new("Conectar Claude").strong());
             if !bin.exists() {
-                ui.colored_label(Color32::from_rgb(235, 140, 90), format!("No encuentro {} junto a la app.", bin.display()));
+                ui.colored_label(theme::AMBER, format!("No encuentro {} junto a la app.", bin.display()));
             }
             let path = bin.display().to_string();
             let desktop = serde_json::to_string_pretty(&json!({"mcpServers": {"stagedeck": {"command": path}}})).unwrap_or_default();

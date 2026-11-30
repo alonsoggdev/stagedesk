@@ -1,26 +1,27 @@
 //! Editor de setlists y sus transiciones.
 
 use super::*;
+use crate::theme;
 use stagedeck_project::{AfterSong, SetItem, Setlist};
 
 impl App {
     /// Lista de setlists en el panel izquierdo.
     pub(crate) fn sets_bank(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(4.0);
-        ui.heading("Setlists");
-        ui.add_space(4.0);
-        if ui.button("＋ Nueva setlist").clicked() {
+        let nb = egui::Button::new(RichText::new("+ Nueva setlist").strong().color(theme::ON_AMBER))
+            .fill(theme::AMBER)
+            .corner_radius(egui::CornerRadius::same(theme::R_FIELD));
+        if ui.add_sized([ui.available_width(), 34.0], nb).clicked() {
             let id = self.lib.add_setlist(Setlist::default());
             self.selected_set = Some(id);
             self.touch();
         }
-        ui.separator();
+        ui.add_space(4.0);
         let mut clicked = None;
         let mut del = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             for sl in &self.lib.setlists {
                 let sel = self.selected_set == Some(sl.id);
-                let r = ui.selectable_label(sel, format!("{}  ·  {} canciones", sl.name, sl.items.len()));
+                let r = theme::list_row(ui, sel, &sl.name, &format!("{} canciones", sl.items.len()));
                 if r.clicked() {
                     clicked = Some(sl.id);
                 }
@@ -62,12 +63,11 @@ impl App {
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Nombre");
-                ui.add(egui::TextEdit::singleline(&mut sl.name).desired_width(280.0));
+                ui.add(egui::TextEdit::singleline(&mut sl.name).font(egui::FontId::proportional(28.0)).desired_width(320.0).background_color(Color32::TRANSPARENT).text_color(theme::TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let enabled = !sl.items.is_empty();
                     if ui
-                        .add_enabled(enabled, egui::Button::new(RichText::new("▶ Tocar en directo").size(16.0)))
+                        .add_enabled(enabled, egui::Button::new(RichText::new("▶ Tocar en directo").size(15.0).strong().color(Color32::WHITE)).fill(theme::DANGER).corner_radius(egui::CornerRadius::same(10)).min_size(egui::vec2(0.0, 38.0)))
                         .on_hover_text("Abre la pantalla de directo con esta setlist")
                         .clicked()
                     {
@@ -77,8 +77,8 @@ impl App {
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.heading("Canciones");
-                ui.menu_button("＋ Añadir canción", |ui| {
+                theme::caps(ui, "Canciones");
+                ui.menu_button("+ Añadir canción", |ui| {
                     if songs.is_empty() {
                         ui.label("No hay canciones en el banco");
                     }
@@ -116,8 +116,13 @@ impl App {
                         AfterSong::Continue => "Al acabar esta canción la siguiente empieza sola. Pulsa para que espere tu señal.",
                     };
                     if i + 1 < n {
-                        let icon = if it.after_song == AfterSong::Wait { "⏸ " } else { "⏭ " };
-                        if ui.button(format!("{icon}{}", it.after_song.label())).on_hover_text(tip).clicked() {
+                        let wait = it.after_song == AfterSong::Wait;
+                        let (icon, col) = if wait { ("⏸ ", theme::CYAN) } else { ("⏭ ", theme::MUTED) };
+                        let pill = egui::Button::new(RichText::new(format!("{icon}{}", it.after_song.label())).strong().color(col))
+                            .fill(if wait { theme::CYAN.gamma_multiply(0.15) } else { Color32::TRANSPARENT })
+                            .stroke(Stroke::new(1.0, if wait { theme::CYAN } else { theme::LINE }))
+                            .corner_radius(egui::CornerRadius::same(99));
+                        if ui.add(pill).on_hover_text(tip).clicked() {
                             it.after_song = it.after_song.toggled();
                         }
                     } else {

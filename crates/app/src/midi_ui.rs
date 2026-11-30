@@ -109,20 +109,20 @@ impl App {
     }
 
     pub(crate) fn midi_chip(&self) -> (String, Color32) {
-        let Some(h) = &self.midi else { return ("MIDI: no disponible".into(), Color32::from_gray(140)) };
+        let Some(h) = &self.midi else { return ("MIDI: no disponible".into(), theme::MUTED) };
         let st = h.status();
         if !self.lib.midi.enabled {
-            return ("MIDI desactivado".into(), Color32::from_gray(140));
+            return ("MIDI desactivado".into(), theme::MUTED);
         }
         let used: Vec<&String> = st.connected.iter().collect();
         if used.is_empty() {
             if self.lib.midi.ports.is_empty() {
-                ("MIDI: ninguna entrada".into(), Color32::from_rgb(200, 170, 90))
+                ("MIDI: ninguna entrada".into(), theme::AMBER)
             } else {
-                (format!("MIDI: esperando «{}»", self.lib.midi.ports.join(", ")), Color32::from_rgb(230, 130, 90))
+                (format!("MIDI: esperando «{}»", self.lib.midi.ports.join(", ")), theme::AMBER)
             }
         } else {
-            (format!("MIDI ● {}", used.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")), Color32::from_rgb(110, 190, 120))
+            (format!("MIDI ● {}", used.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")), theme::OK)
         }
     }
 
@@ -154,7 +154,7 @@ impl App {
                         apply = true;
                     }
                     if connected {
-                        ui.label(RichText::new("● conectada").color(Color32::from_rgb(110, 190, 120)));
+                        ui.label(RichText::new("● conectada").color(theme::OK));
                     }
                 });
             }
@@ -162,7 +162,7 @@ impl App {
             for name in m.ports.clone() {
                 if !status.available.contains(&name) {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("○ {name} (desconectada, se reconectará sola)")).color(Color32::from_rgb(230, 130, 90)));
+                        ui.label(RichText::new(format!("○ {name} (desconectada, se reconectará sola)")).color(theme::AMBER));
                         if ui.small_button("Quitar").clicked() {
                             m.ports.retain(|p| *p != name);
                             changed = true;
@@ -175,7 +175,7 @@ impl App {
                 ui.label(RichText::new("No hay entradas MIDI. Conecta el pedal.").weak());
             }
             if let Some(e) = &status.error {
-                ui.colored_label(Color32::from_rgb(235, 140, 90), e);
+                ui.colored_label(theme::AMBER, e);
             }
             ui.add_space(6.0);
             ui.label(RichText::new("Última señal").strong());
@@ -205,7 +205,7 @@ impl App {
                 }
             });
             if let Some(i) = self.midi_learn {
-                ui.colored_label(Color32::from_rgb(240, 190, 60), format!("Pulsa ahora el botón del pedal para el botón {}…", i + 1));
+                ui.colored_label(theme::AMBER, format!("Pulsa ahora el botón del pedal para el botón {}…", i + 1));
             }
             if m.bindings.is_empty() {
                 ui.label(RichText::new("Sin botones. Añade uno y pulsa el botón del pedal para asignarlo.").weak());

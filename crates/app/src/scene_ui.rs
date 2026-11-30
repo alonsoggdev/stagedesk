@@ -1,6 +1,7 @@
 //! Escena de mesa de cada canción: capturar, comparar, enviar, importar y exportar.
 
 use super::*;
+use crate::theme;
 use stagedeck_project::scene::{Group, Scene, SceneValue};
 use stagedeck_xair::Arg;
 
@@ -32,8 +33,8 @@ pub struct SceneAct {
 pub fn scene_editor(ui: &mut egui::Ui, s: &mut Song, connected: bool, snap: Option<&Snapshot>, notice: &mut Option<String>) -> SceneAct {
     let mut act = SceneAct::default();
     ui.horizontal(|ui| {
-        ui.heading("Escena de la mesa");
-        ui.label(RichText::new("(el estado de la XR18 para esta canción)").weak().small());
+        theme::caps(ui, "Escena de la mesa");
+        ui.label(RichText::new("el estado de la XR18 para esta canción").size(12.0).color(theme::MUTED));
     });
     let capture = |sc: &mut Scene| {
         if let Some(snap) = snap {
@@ -108,7 +109,7 @@ pub fn scene_editor(ui: &mut egui::Ui, s: &mut Song, connected: bool, snap: Opti
             if let (true, Some(snap)) = (connected, snap) {
                 let diffs = sc.diff(|a| snap.get(a).cloned());
                 if diffs.is_empty() {
-                    ui.label(RichText::new("✔ La mesa está igual que la escena.").color(Color32::from_rgb(110, 190, 120)));
+                    ui.label(RichText::new("✔ La mesa está igual que la escena.").color(theme::OK));
                 } else {
                     ui.collapsing(format!("{} diferencias con la mesa ahora", diffs.len()), |ui| {
                         for d in diffs.iter().take(40) {

@@ -1,6 +1,7 @@
 //! Pantalla de directo: pensada para tocar con ella, con botones grandes y poca información.
 
 use super::*;
+use crate::theme;
 
 impl App {
     pub(crate) fn live_screen(&mut self, ui: &mut egui::Ui) {
@@ -34,9 +35,14 @@ impl App {
         let mut act_section_idx: Option<usize> = None;
 
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("DIRECTO · {}", set.name)).strong().size(16.0).color(Color32::from_rgb(235, 90, 80)));
+            egui::Frame::new()
+                .fill(theme::DANGER)
+                .corner_radius(egui::CornerRadius::same(99))
+                .inner_margin(egui::Margin::symmetric(14, 5))
+                .show(ui, |ui| ui.label(RichText::new("DIRECTO").strong().size(12.0).color(Color32::WHITE)));
+            ui.label(RichText::new(&set.name).strong().size(15.0).color(theme::MUTED));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Salir del directo").clicked() {
+                if theme::secondary(ui, "Salir del directo").clicked() {
                     act_exit = true;
                 }
             });
@@ -45,14 +51,23 @@ impl App {
 
         ui.vertical_centered(|ui| {
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("{} de {}", cur + 1, set.items.len())).weak());
-            ui.label(RichText::new(if cur_name.is_empty() { "…" } else { &cur_name }).size(44.0).strong());
+            ui.label(RichText::new(format!("Canción {} de {}", cur + 1, set.items.len())).monospace().size(13.0).color(theme::MUTED));
+            ui.label(RichText::new(if cur_name.is_empty() { "…" } else { &cur_name }).size(64.0).strong().color(theme::TEXT));
+            if let Some(song) = set.items.get(cur).and_then(|i| self.lib.song(i.song_id)) {
+                ui.label(
+                    RichText::new(format!("{}    {} / {}", tempo_ui::bpm_range(song), fmt_time(elapsed), fmt_time(dur)))
+                        .monospace()
+                        .size(24.0)
+                        .color(theme::MUTED),
+                );
+            }
             ui.add_space(6.0);
             let frac = if dur > 0.0 { (elapsed / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
             ui.add(
                 egui::ProgressBar::new(frac)
                     .desired_width(ui.available_width().min(900.0))
-                    .desired_height(20.0)
+                    .desired_height(26.0)
+                    .fill(theme::AMBER.gamma_multiply(0.55))
                     .text(format!("{}  /  {}   (quedan {})", fmt_time(elapsed), fmt_time(dur), fmt_time((dur - elapsed).max(0.0)))),
             );
             ui.add_space(6.0);
@@ -66,7 +81,7 @@ impl App {
                     RichText::new("⏸  A LA ESPERA — pulsa Play (o el pedal) para continuar")
                         .size(22.0)
                         .strong()
-                        .color(Color32::from_rgb(240, 190, 60)),
+                        .color(theme::AMBER),
                 );
             } else if finished && is_last {
                 ui.label(RichText::new("Fin de la setlist").size(22.0).weak());
@@ -78,30 +93,35 @@ impl App {
             }
             if let Some(next) = set.items.get(cur + 1) {
                 let nname = self.lib.song(next.song_id).map(|s| s.name.clone()).unwrap_or_default();
-                ui.label(
-                    RichText::new(format!("Siguiente: {nname}   ·   {}", set.items[cur].after_song.describe()))
-                        .size(18.0)
-                        .color(Color32::from_rgb(150, 190, 230)),
-                );
+                theme::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Siguiente").color(theme::MUTED));
+                        ui.label(RichText::new(nname).strong().size(18.0));
+                        ui.label(RichText::new(set.items[cur].after_song.describe()).size(13.0).color(theme::CYAN));
+                    });
+                });
             } else {
                 ui.label(RichText::new("Última canción").size(18.0).weak());
             }
             ui.add_space(12.0);
 
-            let big = egui::vec2(120.0, 70.0);
+            let big = egui::vec2(120.0, 84.0);
+            let r14 = egui::CornerRadius::same(14);
             ui.horizontal(|ui| {
                 ui.add_space((ui.available_width() / 2.0 - 280.0).max(0.0));
-                if ui.add_sized(big, egui::Button::new(RichText::new("⏮ Anterior").size(18.0))).on_hover_text("Reinicia la canción; con un doble toque, la anterior (P)").clicked() {
+                if ui.add_sized(big, egui::Button::new(RichText::new("⏮ Anterior").size(18.0)).corner_radius(r14)).on_hover_text("Reinicia la canción; con un doble toque, la anterior (P)").clicked() {
                     act_prev = true;
                 }
-                if ui.add_sized(big, egui::Button::new(RichText::new("↺ Inicio").size(18.0))).on_hover_text("Vuelve al principio de esta canción (Inicio)").clicked() {
+                if ui.add_sized(big, egui::Button::new(RichText::new("↺ Inicio").size(18.0)).corner_radius(r14)).on_hover_text("Vuelve al principio de esta canción (Inicio)").clicked() {
                     act_restart = true;
                 }
                 let lbl = if playing { "⏸ Pausa" } else { "▶ Play" };
-                if ui.add_sized(big, egui::Button::new(RichText::new(lbl).size(20.0).strong())).on_hover_text("Espacio").clicked() {
+                let (pf, pc) = if playing { (theme::ELEVATED, theme::TEXT) } else { (theme::AMBER, theme::ON_AMBER) };
+                let pb = egui::Button::new(RichText::new(lbl).size(24.0).strong().color(pc)).fill(pf).stroke(Stroke::new(1.0, theme::AMBER)).corner_radius(r14);
+                if ui.add_sized([180.0, 84.0], pb).on_hover_text("Espacio").clicked() {
                     act_play = true;
                 }
-                if ui.add_sized(big, egui::Button::new(RichText::new("Siguiente ⏭").size(18.0))).on_hover_text("Corta y salta a la siguiente canción (N)").clicked() {
+                if ui.add_sized(big, egui::Button::new(RichText::new("Siguiente ⏭").size(18.0)).corner_radius(r14)).on_hover_text("Corta y salta a la siguiente canción (N)").clicked() {
                     act_next = true;
                 }
             });
@@ -109,13 +129,17 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add_space((ui.available_width() / 2.0 - 160.0).max(0.0));
                 let mut click_on = self.live_click_on;
-                if ui.toggle_value(&mut click_on, "Clic").on_hover_text("Metrónomo por su salida (C)").changed() {
+                let cb = egui::Button::new(RichText::new("● Clic").color(if click_on { theme::CYAN } else { theme::MUTED }))
+                    .fill(Color32::TRANSPARENT)
+                    .stroke(Stroke::new(1.0, if click_on { theme::CYAN } else { theme::LINE }));
+                if ui.add(cb).on_hover_text("Metrónomo por su salida (C)").clicked() {
+                    click_on = !click_on;
                     self.live_click_on = click_on;
                 }
-                if ui.button("◀ Sección").clicked() {
+                if theme::secondary(ui, "◀ Sección").clicked() {
                     act_section = Some(-1);
                 }
-                if ui.button("Sección ▶").clicked() {
+                if theme::secondary(ui, "Sección ▶").clicked() {
                     act_section = Some(1);
                 }
             });
@@ -128,9 +152,9 @@ impl App {
                 if !secs.is_empty() {
                     ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Secciones:").weak());
+                        theme::caps(ui, "Secciones");
                         for (i, s) in secs.iter().enumerate() {
-                            if ui.button(&s.name).clicked() {
+                            if theme::secondary(ui, &s.name).clicked() {
                                 act_section_idx = Some(i);
                             }
                         }
@@ -144,12 +168,12 @@ impl App {
         egui::ScrollArea::vertical().max_height(ui.available_height() - 80.0).show(ui, |ui| {
             for (i, it) in set.items.iter().enumerate() {
                 let name = self.lib.song(it.song_id).map(|s| s.name.clone()).unwrap_or_else(|| "(borrada)".into());
-                let txt = if i + 1 < set.items.len() {
-                    format!("{:>2}.  {}      {}", i + 1, name, if it.after_song == stagedeck_project::AfterSong::Wait { "⏸" } else { "⏭" })
-                } else {
-                    format!("{:>2}.  {}", i + 1, name)
+                let meta = match (i + 1 < set.items.len(), it.after_song) {
+                    (false, _) => "última canción".to_string(),
+                    (true, stagedeck_project::AfterSong::Wait) => "⏸ al terminar, espera tu señal".to_string(),
+                    (true, _) => "⏭ al terminar, sigue sola".to_string(),
                 };
-                let r = ui.selectable_label(i == cur, RichText::new(txt).size(16.0));
+                let r = theme::list_row(ui, i == cur, &format!("{}.  {}", i + 1, name), &meta);
                 if r.double_clicked() {
                     act_goto = Some(i);
                 }
@@ -167,7 +191,7 @@ impl App {
                 let frac = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 46.0), Sense::hover());
                 let p = ui.painter_at(rect);
-                p.rect_filled(rect, 2.0, Color32::from_gray(30));
+                p.rect_filled(rect, 3.0, theme::PANEL);
                 let h = (rect.height() - 14.0) * frac;
                 let col = if db > -3.0 {
                     Color32::from_rgb(230, 70, 60)

@@ -97,3 +97,165 @@ pub fn segmented<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> 
         })
         .inner
 }
+
+// ---------------------------------------------------------------------------------------------
+// Piezas pequeñas del diseño (botones, chips, tarjetas, filas, interruptores…)
+// ---------------------------------------------------------------------------------------------
+
+use eframe::egui::{FontId, Rect, Response, RichText, Sense};
+
+/// Encabezado de sección: MAYÚSCULAS pequeñas y atenuadas.
+pub fn caps(ui: &mut egui::Ui, text: &str) -> Response {
+    ui.label(RichText::new(text.to_uppercase()).size(11.0).strong().color(MUTED))
+}
+
+/// Título grande de pantalla (28 px, negrita).
+pub fn title(ui: &mut egui::Ui, text: &str) -> Response {
+    ui.label(RichText::new(text).size(28.0).strong().color(TEXT))
+}
+
+/// Texto de datos (tiempos, cifras): monoespaciado y atenuado.
+pub fn mono(text: impl Into<String>) -> RichText {
+    RichText::new(text.into()).monospace().size(13.0).color(MUTED)
+}
+
+/// Tarjeta del diseño: panel con borde y esquinas de 12.
+pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(PANEL)
+        .stroke(Stroke::new(1.0, LINE))
+        .corner_radius(CornerRadius::same(R_PANEL))
+        .inner_margin(egui::Margin::symmetric(16, 14))
+        .show(ui, add)
+        .inner
+}
+
+fn button_with(ui: &mut egui::Ui, text: RichText, fill: Color32, stroke: Stroke) -> Response {
+    ui.add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(CornerRadius::same(R_FIELD)))
+}
+
+/// Botón principal: ámbar.
+pub fn primary(ui: &mut egui::Ui, text: &str) -> Response {
+    button_with(ui, RichText::new(text).strong().color(ON_AMBER), AMBER, Stroke::NONE)
+}
+
+/// Botón secundario: elevado con borde.
+pub fn secondary(ui: &mut egui::Ui, text: &str) -> Response {
+    button_with(ui, RichText::new(text).color(TEXT), ELEVATED, Stroke::new(1.0, LINE))
+}
+
+/// Botón discreto: solo borde, texto atenuado.
+pub fn ghost(ui: &mut egui::Ui, text: &str) -> Response {
+    button_with(ui, RichText::new(text).color(MUTED), Color32::TRANSPARENT, Stroke::new(1.0, LINE))
+}
+
+/// Botón de peligro: borde rojo.
+pub fn danger(ui: &mut egui::Ui, text: &str) -> Response {
+    button_with(ui, RichText::new(text).color(DANGER), Color32::TRANSPARENT, Stroke::new(1.0, DANGER.gamma_multiply(0.4)))
+}
+
+/// Botón sólido rojo (Directo).
+pub fn live_button(ui: &mut egui::Ui, text: &str) -> Response {
+    button_with(ui, RichText::new(text).strong().color(Color32::WHITE), DANGER, Stroke::NONE)
+}
+
+/// Botón cuadrado de icono (para barras de herramientas); con `on` queda resaltado en `accent`.
+pub fn icon_button(ui: &mut egui::Ui, glyph: &str, on: bool, accent: Color32, tip: &str) -> Response {
+    let (fill, fg, stroke) = if on {
+        (accent.gamma_multiply(0.18), accent, Stroke::new(1.0, accent))
+    } else {
+        (Color32::TRANSPARENT, MUTED, Stroke::new(1.0, LINE))
+    };
+    let b = egui::Button::new(RichText::new(glyph).size(15.0).color(fg))
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(R_FIELD))
+        .min_size(egui::vec2(34.0, 34.0));
+    ui.add(b).on_hover_text(tip)
+}
+
+/// Chip redondeado (estado): borde y texto del mismo color.
+pub fn chip(ui: &mut egui::Ui, text: &str, color: Color32) -> Response {
+    egui::Frame::new()
+        .stroke(Stroke::new(1.0, color.gamma_multiply(0.45)))
+        .corner_radius(CornerRadius::same(99))
+        .inner_margin(egui::Margin::symmetric(10, 2))
+        .show(ui, |ui| ui.label(RichText::new(text).size(11.0).color(color)))
+        .response
+}
+
+/// Punto de estado + texto (barra superior).
+pub fn status_dot(ui: &mut egui::Ui, text: &str, color: Color32) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
+        ui.painter().circle_filled(r.center(), 4.0, color);
+        ui.label(RichText::new(text).size(12.0).color(MUTED));
+    });
+}
+
+/// Interruptor de 34×18, como el del diseño.
+pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> Response {
+    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(34.0, 18.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+    let bg = if *on { CYAN } else { LINE };
+    ui.painter().rect_filled(rect, CornerRadius::same(9), bg);
+    let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, t);
+    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 7.0, Color32::WHITE);
+    resp
+}
+
+/// Fila de lista con barra ámbar a la izquierda cuando está seleccionada (canciones, setlists…).
+pub fn list_row(ui: &mut egui::Ui, selected: bool, title: &str, meta: &str) -> Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 54.0), Sense::click());
+    let p = ui.painter();
+    if selected {
+        p.rect(rect, CornerRadius::same(10), ELEVATED, Stroke::new(1.0, AMBER.gamma_multiply(0.4)), egui::StrokeKind::Inside);
+        let bar = Rect::from_min_max(rect.left_top() + egui::vec2(0.0, 8.0), egui::pos2(rect.left() + 3.0, rect.bottom() - 8.0));
+        p.rect_filled(bar, CornerRadius::same(2), AMBER);
+    } else if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(10), ELEVATED.gamma_multiply(0.6));
+    }
+    let galley = |text: &str, font: FontId, color: Color32| p.layout_no_wrap(text.to_string(), font, color);
+    let g1 = galley(title, FontId::proportional(15.0), TEXT);
+    let g2 = galley(meta, FontId::monospace(12.0), MUTED);
+    let x = rect.left() + 14.0;
+    let clip = ui.painter_at(Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(rect.right() - 6.0, rect.bottom())));
+    clip.galley(egui::pos2(x, rect.top() + 9.0), g1, TEXT);
+    clip.galley(egui::pos2(x, rect.top() + 29.0), g2, MUTED);
+    resp
+}
+
+/// Pestaña con subrayado ámbar (Pistas / Arreglo).
+pub fn tab_underline(ui: &mut egui::Ui, active: bool, text: &str) -> bool {
+    let color = if active { TEXT } else { MUTED };
+    let r = ui.add(egui::Label::new(RichText::new(text).strong().color(color)).sense(Sense::click()));
+    if active {
+        let y = r.rect.bottom() + 4.0;
+        ui.painter().line_segment([egui::pos2(r.rect.left(), y), egui::pos2(r.rect.right(), y)], Stroke::new(2.0, AMBER));
+    }
+    r.clicked()
+}
+
+/// Pastilla de pestañas de dos botones (Canciones | Setlists).
+pub fn pill_tabs<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &[(T, &str)]) {
+    ui.columns(items.len(), |cols| {
+        for (col, (v, text)) in cols.iter_mut().zip(items) {
+            let active = *value == *v;
+            let (fill, fg, stroke) = if active { (ELEVATED, TEXT, Stroke::new(1.0, LINE)) } else { (Color32::TRANSPARENT, MUTED, Stroke::NONE) };
+            let b = egui::Button::new(RichText::new(*text).strong().color(fg))
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(CornerRadius::same(R_FIELD))
+                .min_size(egui::vec2(col.available_width(), 30.0));
+            if col.add(b).clicked() {
+                *value = *v;
+            }
+        }
+    });
+}

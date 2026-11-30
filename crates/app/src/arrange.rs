@@ -150,6 +150,25 @@ pub fn arrangement(ui: &mut egui::Ui, s: &mut Song, st: &mut ArrState, cx: &ArrC
     out
 }
 
+/// Botón de icono de la barra de herramientas; la descripción sale al pasar el ratón.
+fn tool(ui: &mut egui::Ui, enabled: bool, glyph: &str, tip: &str) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| crate::theme::icon_button(ui, glyph, false, crate::theme::AMBER, tip)).inner
+}
+
+/// Grupo de herramientas: caja con borde, como en el diseño.
+fn tool_group<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(crate::theme::PANEL)
+        .stroke(Stroke::new(1.0, crate::theme::LINE))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(4))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.horizontal(add).inner
+        })
+        .inner
+}
+
 fn toolbar(ui: &mut egui::Ui, s: &mut Song, st: &mut ArrState, cx: &ArrCtx, full: &[f64], out: &mut ArrOut) {
     let keys_ok = !ui.ctx().egui_wants_keyboard_input();
     let (undo_k, redo_k, copy_k, cut_k, paste_k, del_k, dup_k, split_k) = if keys_ok {
@@ -172,44 +191,42 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Song, st: &mut ArrState, cx: &ArrCtx, full
 
     let have_range = st.range.map(|(a, b)| (b - a).abs() > 1e-6).unwrap_or(false);
     ui.horizontal_wrapped(|ui| {
-        let split = ui.button("✂ Dividir").on_hover_text("En el cabezal (S). Si hay clips seleccionados, solo en sus pistas.");
-        if split.clicked() || split_k {
+        let (mut split, mut dup, mut copy, mut cut, mut paste) = (false, false, false, false, false);
+        let can_paste = st.clipboard.is_some();
+        tool_group(ui, |ui| {
+            split = tool(ui, true, "✂", "Dividir en el cabezal (S). Si hay clips seleccionados, solo en sus pistas.").clicked();
+        });
+        tool_group(ui, |ui| {
+            dup = tool(ui, have_range, "⧉", "Duplicar rango: inserta una copia justo después (Ctrl+D). Elige el rango arrastrando sobre la regla.").clicked();
+            copy = tool(ui, have_range, "📋", "Copiar el rango (Ctrl+C)").clicked();
+            cut = tool(ui, have_range, "✄", "Cortar: copia el rango y lo borra cerrando el hueco (Ctrl+X)").clicked();
+            paste = tool(ui, can_paste, "📥", "Pegar en el cabezal: inserta lo copiado y desplaza el resto (Ctrl+V)").clicked();
+        });
+        if split || split_k {
             let tracks: Vec<usize> = st.sel.iter().map(|(t, _)| *t).collect();
             let only = if tracks.is_empty() { None } else { Some(tracks.as_slice()) };
             clips::split_at(s, cx.pos_beat, only);
             st.sel.clear();
         }
-        ui.separator();
-        let r = ui.add_enabled(have_range, egui::Button::new("⧉ Duplicar rango"));
-        if r.on_hover_text("Inserta una copia del rango justo después (Ctrl+D). Elige el rango arrastrando sobre la regla.").clicked()
-            || (dup_k && have_range)
-        {
+        if dup || (dup_k && have_range) {
             let (a, b) = st.range.unwrap();
             let (a, b) = (a.min(b), a.max(b));
             clips::duplicate_range(s, a, b);
             st.range = Some((b, b + (b - a)));
             st.sel.clear();
         }
-        if ui.add_enabled(have_range, egui::Button::new("Copiar")).on_hover_text("Ctrl+C").clicked() || (copy_k && have_range) {
+        if copy || (copy_k && have_range) {
             let (a, b) = st.range.unwrap();
             st.clipboard = Some(clips::copy_range(s, a, b));
         }
-        if ui.add_enabled(have_range, egui::Button::new("Cortar")).on_hover_text("Copia y borra cerrando el hueco (Ctrl+X)").clicked()
-            || (cut_k && have_range)
-        {
+        if cut || (cut_k && have_range) {
             let (a, b) = st.range.unwrap();
             st.clipboard = Some(clips::copy_range(s, a, b));
             clips::delete_range(s, a, b, true);
             st.range = None;
             st.sel.clear();
         }
-        let can_paste = st.clipboard.is_some();
-        if ui
-            .add_enabled(can_paste, egui::Button::new("Pegar en el cabezal"))
-            .on_hover_text("Inserta lo copiado en el cabezal y desplaza el resto (Ctrl+V)")
-            .clicked()
-            || (paste_k && can_paste)
-        {
+        if paste || (paste_k && can_paste) {
             if let Some(cb) = st.clipboard.clone() {
                 let at = st.snap.apply(cx.pos_beat, cx.bpb);
                 clips::insert_at(s, at, &cb);
@@ -217,26 +234,24 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Song, st: &mut ArrState, cx: &ArrCtx, full
                 st.sel.clear();
             }
         }
-        ui.separator();
-        if ui
-            .add_enabled(have_range, egui::Button::new("🗑 Borrar rango"))
-            .on_hover_text("Borra el rango y cierra el hueco")
-            .clicked()
-            || (del_k && have_range && st.sel.is_empty())
-        {
+        let any_sel = !st.sel.is_empty();
+        let (mut del_range, mut empty_range, mut del_clips) = (false, false, false);
+        tool_group(ui, |ui| {
+            del_range = tool(ui, have_range, "🗑", "Borrar rango: lo borra y cierra el hueco").clicked();
+            empty_range = tool(ui, have_range, "☐", "Vaciar rango: lo borra dejando el hueco").clicked();
+            del_clips = tool(ui, any_sel, "✖", "Borrar los clips seleccionados (Supr)").clicked();
+        });
+        if del_range || (del_k && have_range && st.sel.is_empty()) {
             let (a, b) = st.range.unwrap();
             clips::delete_range(s, a, b, true);
             st.range = None;
             st.sel.clear();
         }
-        if ui.add_enabled(have_range, egui::Button::new("Vaciar rango")).on_hover_text("Borra el rango dejando el hueco").clicked() {
+        if empty_range {
             let (a, b) = st.range.unwrap();
             clips::delete_range(s, a, b, false);
         }
-        let any_sel = !st.sel.is_empty();
-        if ui.add_enabled(any_sel, egui::Button::new("Borrar clips")).on_hover_text("Los clips seleccionados (Supr)").clicked()
-            || (del_k && any_sel)
-        {
+        if del_clips || (del_k && any_sel) {
             let mut by_track: Vec<Vec<usize>> = vec![vec![]; s.tracks.len()];
             for (t, c) in &st.sel {
                 if *t < by_track.len() {
@@ -254,27 +269,32 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Song, st: &mut ArrState, cx: &ArrCtx, full
             }
             st.sel.clear();
         }
-        ui.separator();
-        if ui.button("↶").on_hover_text("Deshacer (Ctrl+Z)").clicked() || undo_k {
+        let (mut undo, mut redo) = (false, false);
+        tool_group(ui, |ui| {
+            undo = tool(ui, true, "↶", "Deshacer (Ctrl+Z)").clicked();
+            redo = tool(ui, true, "↷", "Rehacer (Ctrl+Y)").clicked();
+        });
+        if undo || undo_k {
             out.undo = true;
         }
-        if ui.button("↷").on_hover_text("Rehacer (Ctrl+Y)").clicked() || redo_k {
+        if redo || redo_k {
             out.redo = true;
         }
-        ui.separator();
-        ui.label("Imán");
-        egui::ComboBox::from_id_salt("snap").selected_text(st.snap.label()).width(110.0).show_ui(ui, |ui| {
-            for sn in [Snap::Free, Snap::Quarter, Snap::Half, Snap::Beat, Snap::Bar] {
-                ui.selectable_value(&mut st.snap, sn, sn.label());
+        tool_group(ui, |ui| {
+            ui.label(RichText::new("🧲").color(crate::theme::CYAN)).on_hover_text("Imán: lo que arrastras se ajusta a la rejilla");
+            egui::ComboBox::from_id_salt("snap").selected_text(st.snap.label()).width(110.0).show_ui(ui, |ui| {
+                for sn in [Snap::Free, Snap::Quarter, Snap::Half, Snap::Beat, Snap::Bar] {
+                    ui.selectable_value(&mut st.snap, sn, sn.label());
+                }
+            });
+            if tool(ui, true, "−", "Alejar el zoom").clicked() {
+                st.ppb = (st.ppb / 1.25).max(2.0);
+            }
+            if tool(ui, true, "+", "Acercar el zoom").clicked() {
+                st.ppb = (st.ppb * 1.25).min(120.0);
             }
         });
-        if ui.button("−").clicked() {
-            st.ppb = (st.ppb / 1.25).max(2.0);
-        }
-        if ui.button("+").clicked() {
-            st.ppb = (st.ppb * 1.25).min(120.0);
-        }
-        ui.label(RichText::new("Arrastra sobre la regla para elegir un rango").weak().small());
+        ui.label(RichText::new("Arrastra sobre la regla para elegir un rango").size(12.0).color(crate::theme::MUTED));
     });
     let _ = full;
 }
@@ -297,7 +317,7 @@ fn canvas(
     let beat_of = |x: f32| ((x - rect.left()) / ppb) as f64;
     let bpb = cx.bpb;
 
-    painter.rect_filled(rect, 0.0, Color32::from_gray(20));
+    painter.rect_filled(rect, 0.0, crate::theme::BG);
 
     // Carriles
     for i in 0..s.tracks.len() {

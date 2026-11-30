@@ -241,9 +241,9 @@ impl App {
 
     pub(crate) fn upd_chip(&self) -> Option<(String, Color32)> {
         match &self.upd.status {
-            UpStatus::Available(r) => Some((format!("⬆ Actualizar a {}", r.version), Color32::from_rgb(110, 190, 240))),
-            UpStatus::Downloading { .. } => Some(("⬇ Descargando…".into(), Color32::from_rgb(110, 190, 240))),
-            UpStatus::Ready { rel, .. } => Some((format!("⬆ {} lista: reiniciar", rel.version), Color32::from_rgb(120, 220, 130))),
+            UpStatus::Available(r) => Some((format!("⬆ Actualizar a {}", r.version), theme::CYAN)),
+            UpStatus::Downloading { .. } => Some(("⬇ Descargando…".into(), theme::CYAN)),
+            UpStatus::Ready { rel, .. } => Some((format!("⬆ {} lista: reiniciar", rel.version), theme::OK)),
             _ => None,
         }
     }
@@ -268,16 +268,16 @@ impl App {
                     });
                 }
                 UpStatus::UpToDate => {
-                    ui.colored_label(Color32::from_rgb(110, 190, 120), "✔ Tienes la última versión.");
+                    ui.colored_label(theme::OK, "✔ Tienes la última versión.");
                 }
                 UpStatus::Error(e) => {
-                    ui.colored_label(Color32::from_rgb(235, 140, 90), e);
+                    ui.colored_label(theme::AMBER, e);
                 }
                 UpStatus::Applying => {
                     ui.label("Instalando… la app se reiniciará sola.");
                 }
                 UpStatus::Available(r) | UpStatus::Ready { rel: r, .. } | UpStatus::Downloading { rel: r, .. } => {
-                    ui.colored_label(Color32::from_rgb(110, 190, 240), format!("Hay una versión nueva: {}{}", r.version, if r.prerelease { " (de prueba)" } else { "" }));
+                    ui.colored_label(theme::CYAN, format!("Hay una versión nueva: {}{}", r.version, if r.prerelease { " (de prueba)" } else { "" }));
                     if !r.notes.trim().is_empty() {
                         egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
                             ui.label(RichText::new(&r.notes).small());
@@ -306,7 +306,7 @@ impl App {
                         apply = true;
                     }
                     if let Err(e) = can {
-                        ui.label(RichText::new(e).color(Color32::from_rgb(235, 140, 90)).small());
+                        ui.label(RichText::new(e).color(theme::AMBER).small());
                     }
                 }
                 _ => {}

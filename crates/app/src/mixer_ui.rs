@@ -128,7 +128,7 @@ impl App {
                 (txt, theme::OK)
             }
             XStatus::Searching => ("Mesa: buscando…".into(), Color32::from_rgb(230, 150, 90)),
-            XStatus::Off => ("Mesa: desactivada".into(), Color32::from_gray(140)),
+            XStatus::Off => ("Mesa: desactivada".into(), theme::MUTED),
         }
     }
 
@@ -169,7 +169,7 @@ impl App {
         let (chip, col) = self.xr_chip();
         let mut apply = false;
         let mut changed = false;
-        ui.horizontal(|ui| {
+        theme::card(ui, |ui| ui.horizontal(|ui| {
             ui.label(RichText::new(chip).color(col).strong());
             ui.add_space(12.0);
             changed |= ui.checkbox(&mut self.lib.xr18.enabled, "Conectar").changed();
@@ -189,10 +189,10 @@ impl App {
                         ui.spinner();
                         ui.label(format!("Leyendo la mesa… {}%", 100 - left * 100 / total));
                     }
-                    ui.label(RichText::new(format!("paquetes ↑{tx} ↓{rx} · reenvíos {resends} · reconexiones {reconnects}")).weak().small());
+                    ui.label(RichText::new(format!("paquetes ↑{tx} ↓{rx} · reenvíos {resends} · reconexiones {reconnects}")).monospace().size(11.0).color(theme::MUTED));
                 }
             }
-        });
+        }));
         if changed {
             self.touch();
             apply = true;
@@ -245,7 +245,10 @@ impl App {
                 for v in &views {
                     let b = xp::base(v.kind, v.n);
                     let selected = self.mix_sel == Some((v.kind, v.n));
-                    let frame = egui::Frame::group(ui.style()).fill(if selected { theme::ELEVATED } else { theme::PANEL });
+                    let frame = egui::Frame::group(ui.style())
+                        .fill(if selected { theme::ELEVATED } else { theme::PANEL })
+                        .stroke(Stroke::new(1.0, if selected { theme::CYAN } else if v.kind == StripKind::Main { theme::AMBER.gamma_multiply(0.35) } else { theme::LINE }))
+                        .corner_radius(egui::CornerRadius::same(theme::R_PANEL));
                     frame.show(ui, |ui| {
                         ui.set_width(STRIP_W);
                         ui.vertical_centered(|ui| {
@@ -265,7 +268,7 @@ impl App {
                             // Mute
                             let muted = !v.on;
                             let mb = egui::Button::new(RichText::new("MUTE").size(11.0).strong().color(if muted { Color32::BLACK } else { Color32::from_gray(200) }))
-                                .fill(if muted { Color32::from_rgb(230, 80, 70) } else { Color32::from_gray(50) })
+                                .fill(if muted { theme::DANGER } else { theme::LINE })
                                 .min_size(egui::vec2(STRIP_W - 12.0, 22.0));
                             if ui.add(mb).clicked() {
                                 mutes.push((format!("{b}/mix/on"), muted)); // si estaba silenciado, vuelve a sonar
@@ -288,16 +291,16 @@ impl App {
                             ui.horizontal(|ui| {
                                 let (mr, _) = ui.allocate_exact_size(egui::vec2(10.0, FADER_H), Sense::hover());
                                 let pt = ui.painter_at(mr);
-                                pt.rect_filled(mr, 2.0, Color32::from_gray(20));
+                                pt.rect_filled(mr, 4.0, theme::BG);
                                 if let Some(db) = v.meter_db {
                                     let frac = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
                                     let h = mr.height() * frac;
                                     let colr = if db > -3.0 {
-                                        Color32::from_rgb(230, 70, 60)
+                                        theme::DANGER
                                     } else if db > -12.0 {
-                                        Color32::from_rgb(230, 190, 60)
+                                        theme::AMBER
                                     } else {
-                                        Color32::from_rgb(90, 190, 110)
+                                        theme::OK
                                     };
                                     pt.rect_filled(egui::Rect::from_min_max(egui::pos2(mr.left(), mr.bottom() - h), mr.right_bottom()), 1.0, colr);
                                 }
@@ -345,8 +348,9 @@ impl App {
         let Some(m) = &self.xair else { return };
         let mut sets: Vec<(String, f32)> = Vec::new();
         let mut ints: Vec<(String, i32)> = Vec::new();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("DCA").strong());
+        theme::card(ui, |ui| ui.horizontal_wrapped(|ui| {
+            theme::caps(ui, "DCA y grupos de mute");
+            ui.add_space(8.0);
             for d in 1..=xp::NUM_DCA {
                 let fader = m.get_f32(&format!("/dca/{d}/fader")).unwrap_or(0.0);
                 let on = m.get_i32(&format!("/dca/{d}/on")).unwrap_or(1) != 0;
@@ -365,7 +369,7 @@ impl App {
                         }
                         ui.horizontal(|ui| {
                             let mb = egui::Button::new(RichText::new("MUTE").size(10.0).color(if !on { Color32::BLACK } else { Color32::from_gray(200) }))
-                                .fill(if !on { Color32::from_rgb(230, 80, 70) } else { Color32::from_gray(50) });
+                                .fill(if !on { theme::DANGER } else { theme::LINE });
                             if ui.add(mb).clicked() {
                                 ints.push((format!("/dca/{d}/on"), if on { 0 } else { 1 }));
                             }
@@ -375,17 +379,17 @@ impl App {
                 });
             }
             ui.add_space(16.0);
-            ui.label(RichText::new("Grupos de mute").strong());
+            ui.label(RichText::new("Grupos de mute").size(12.0).color(theme::MUTED));
             for g in 1..=4 {
                 let on = m.get_i32(&format!("/config/mute/{g}")).unwrap_or(0) != 0;
                 let b = egui::Button::new(RichText::new(format!("MG{g}")).strong().color(if on { Color32::BLACK } else { Color32::from_gray(200) }))
-                    .fill(if on { Color32::from_rgb(230, 80, 70) } else { Color32::from_gray(50) })
+                    .fill(if on { theme::DANGER } else { theme::LINE })
                     .min_size(egui::vec2(44.0, 30.0));
                 if ui.add(b).clicked() {
                     ints.push((format!("/config/mute/{g}"), if on { 0 } else { 1 }));
                 }
             }
-        });
+        }));
         for (a, v) in sets {
             m.set_f32(&a, v);
         }

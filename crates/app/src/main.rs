@@ -795,6 +795,8 @@ impl App {
 
     fn menu(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
+            ui.label(RichText::new("StageDeck").strong().size(18.0).color(theme::TEXT));
+            ui.add_space(4.0);
             ui.menu_button("Archivo", |ui| {
                 if ui.button("Abrir biblioteca…").clicked() {
                     ui.close();
@@ -849,6 +851,21 @@ impl App {
                 }
             }
             ui.add_space(8.0);
+            let lk = self.locked;
+            let lock_btn = egui::Button::new(RichText::new("🔒").color(if lk { theme::AMBER } else { theme::MUTED }))
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::new(1.0, if lk { theme::AMBER } else { theme::LINE }));
+            if ui
+                .add(lock_btn)
+                .on_hover_text(if lk {
+                    "Edición bloqueada: pulsa para desbloquear. Evita cambios accidentales (el directo, la mesa y el pedal siguen funcionando)"
+                } else {
+                    "Bloquear edición: evita cambios accidentales en canciones y setlists"
+                })
+                .clicked()
+            {
+                self.locked = !lk;
+            }
             if let Some((txt, col)) = self.upd_chip() {
                 if ui.button(RichText::new(txt).color(col).strong()).on_hover_text("Hay una versión nueva de StageDeck").clicked() {
                     self.upd.show = true;
@@ -856,19 +873,19 @@ impl App {
             } else if ui.small_button("Actualizaciones").on_hover_text("Buscar versiones nuevas de StageDeck").clicked() {
                 self.upd.show = true;
             }
-            if ui.button("Claude").on_hover_text("Controlar StageDeck desde Claude (MCP)").clicked() {
+            if theme::secondary(ui, "Claude").on_hover_text("Controlar StageDeck desde Claude (MCP)").clicked() {
                 self.show_mcp = !self.show_mcp;
             }
-            if ui.button("MIDI").on_hover_text("Pedal y control por MIDI").clicked() {
+            if theme::secondary(ui, "MIDI").on_hover_text("Pedal y control por MIDI").clicked() {
                 self.show_midi = !self.show_midi;
             }
-            if ui.button("Audio").clicked() {
+            if theme::secondary(ui, "Audio").clicked() {
                 self.show_audio = !self.show_audio;
                 self.device_names = devices::output_names(None);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (txt, col) = if self.save_blocked {
-                    ("⚠ sin guardar (archivo no válido)", Color32::from_rgb(230, 160, 60))
+                    ("⚠ sin guardar (archivo no válido)", theme::AMBER)
                 } else if self.dirty {
                     ("● guardando…", Color32::from_rgb(200, 200, 120))
                 } else {
@@ -887,11 +904,10 @@ impl App {
 
     fn bank(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.bank_tab, BankTab::Songs, "Canciones");
-            ui.selectable_value(&mut self.bank_tab, BankTab::Sets, "Setlists");
-        });
-        ui.separator();
+        let mut tab = self.bank_tab;
+        theme::pill_tabs(ui, &mut tab, &[(BankTab::Songs, "Canciones"), (BankTab::Sets, "Setlists")]);
+        self.bank_tab = tab;
+        ui.add_space(6.0);
         match self.bank_tab {
             BankTab::Songs => self.songs_bank(ui),
             BankTab::Sets => self.sets_bank(ui),
@@ -899,23 +915,23 @@ impl App {
     }
 
     fn songs_bank(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(4.0);
-        ui.heading("Canciones");
-        ui.add_space(4.0);
-        if ui.button("＋ Nueva canción").clicked() {
+        let new_btn = egui::Button::new(RichText::new("+ Nueva canción").strong().color(theme::ON_AMBER))
+            .fill(theme::AMBER)
+            .corner_radius(egui::CornerRadius::same(theme::R_FIELD));
+        if ui.add_sized([ui.available_width(), 34.0], new_btn).clicked() {
             let id = self.lib.add_song(Song::default());
             self.select(Some(id));
             self.touch();
         }
-        ui.separator();
+        ui.add_space(4.0);
         let mut clicked = None;
         let mut dup = None;
         let mut del = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             for s in &self.lib.songs {
                 let sel = self.selected == Some(s.id);
-                let label = format!("{}  ·  {:.0} bpm  ·  {} pistas", s.name, s.bpm, s.tracks.len());
-                let r = ui.selectable_label(sel, label);
+                let meta = format!("{} · {} pistas", tempo_ui::bpm_range(s), s.tracks.len());
+                let r = theme::list_row(ui, sel, &s.name, &meta);
                 if r.clicked() {
                     clicked = Some(s.id);
                 }
@@ -933,6 +949,17 @@ impl App {
             if self.lib.songs.is_empty() {
                 ui.label(RichText::new("Aún no hay canciones.\nArrastra aquí tus WAV o pulsa «Nueva canción».").weak());
             }
+            ui.add_space(8.0);
+            egui::Frame::new()
+                .stroke(Stroke::new(1.0, theme::LINE))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Arrastra aquí tus WAV").strong().color(theme::TEXT));
+                        ui.label(RichText::new("y se crea la canción con una pista por archivo").size(12.0).color(theme::MUTED));
+                    });
+                });
         });
         if let Some(id) = clicked {
             self.select(Some(id));
@@ -975,25 +1002,30 @@ impl App {
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Nombre");
-                ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(280.0));
+                ui.add(egui::TextEdit::singleline(&mut s.name).font(egui::FontId::proportional(28.0)).desired_width(300.0).background_color(Color32::TRANSPARENT).text_color(theme::TEXT));
                 ui.add_space(12.0);
-                ui.label("Tempo original");
+                ui.label(theme::mono("Tempo original"));
                 ui.add(egui::DragValue::new(&mut s.bpm).range(20.0..=300.0).speed(0.1).suffix(" bpm"))
                     .on_hover_text("El tempo al que se grabaron los stems");
-                ui.label("Compás");
+                ui.label(theme::mono("Compás"));
                 ui.add(egui::DragValue::new(&mut s.beats_per_bar).range(1..=16).suffix(" tiempos"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("🗑 Borrar canción").clicked() {
+                    if theme::danger(ui, "Borrar").on_hover_text("Borrar canción").clicked() {
                         delete = true;
                     }
                 });
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut tab, Tab::Pistas, "Pistas, tempo y secciones");
-                ui.selectable_value(&mut tab, Tab::Arreglo, "Arreglo (editar clips)");
+                ui.spacing_mut().item_spacing.x = 18.0;
+                if theme::tab_underline(ui, tab == Tab::Pistas, "Pistas, tempo y secciones") {
+                    tab = Tab::Pistas;
+                }
+                if theme::tab_underline(ui, tab == Tab::Arreglo, "Arreglo (editar clips)") {
+                    tab = Tab::Arreglo;
+                }
             });
+            ui.add_space(6.0);
             ui.separator();
             if tab == Tab::Arreglo {
                 let waves: Vec<Option<&Wav>> =
@@ -1005,16 +1037,16 @@ impl App {
             ui.add_space(2.0);
 
             ui.horizontal(|ui| {
-                ui.heading("Pistas");
-                if ui.button("＋ Añadir stems…").clicked() {
+                theme::caps(ui, "Pistas");
+                ui.label(RichText::new("arrastra más WAV a la ventana para añadirlas").size(12.0).color(theme::MUTED));
+                if theme::secondary(ui, "+ Añadir stems…").clicked() {
                     add_stems = true;
                 }
-                ui.label(RichText::new("(o arrastra WAV a la ventana)").weak());
             });
             let mut remove = None;
             egui::Grid::new("tracks").num_columns(8).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
                 for h in ["Mute", "Nombre", "Archivo", "Salida", "Canales", "Ganancia", "Sigue tempo", ""] {
-                    ui.label(RichText::new(h).weak());
+                    ui.label(RichText::new(h.to_uppercase()).size(10.0).strong().color(theme::MUTED));
                 }
                 ui.end_row();
                 for (i, t) in s.tracks.iter_mut().enumerate() {
@@ -1023,14 +1055,14 @@ impl App {
                     let file = Path::new(&t.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
                     match self.track_state(&t.path) {
                         TrackState::Ok => {
-                            ui.label(RichText::new(format!("✔ {file}")).color(Color32::from_rgb(110, 190, 120)))
+                            ui.label(RichText::new(format!("✔ {file}")).color(theme::OK))
                                 .on_hover_text(&t.path);
                         }
                         TrackState::Loading => {
                             ui.label(RichText::new(format!("… {file}")).weak());
                         }
                         TrackState::Error(e) => {
-                            ui.label(RichText::new(format!("⚠ {file}")).color(Color32::from_rgb(235, 110, 90)))
+                            ui.label(RichText::new(format!("⚠ {file}")).color(theme::DANGER))
                                 .on_hover_text(e);
                         }
                     }
@@ -1038,7 +1070,7 @@ impl App {
                         ui.add(egui::DragValue::new(&mut t.out).range(1..=128));
                         let last = t.out + t.out_count.clamp(1, 2) - 1;
                         if channels > 0 && last > channels {
-                            ui.label(RichText::new("⚠").color(Color32::from_rgb(235, 110, 90)))
+                            ui.label(RichText::new("⚠").color(theme::DANGER))
                                 .on_hover_text(format!("El dispositivo solo tiene {channels} salidas"));
                         }
                     });
@@ -1050,8 +1082,11 @@ impl App {
                             ui.selectable_value(&mut t.out_count, 2, "Estéreo");
                         });
                     ui.add(egui::DragValue::new(&mut t.gain_db).range(-60.0..=12.0).speed(0.1).suffix(" dB"));
-                    ui.checkbox(&mut t.follow_tempo, "")
-                        .on_hover_text("Si se desmarca, esta pista suena a su velocidad original aunque cambie el tempo");
+                    ui.horizontal(|ui| {
+                        theme::switch(ui, &mut t.follow_tempo)
+                            .on_hover_text("Si se apaga, esta pista suena a su velocidad original aunque cambie el tempo");
+                        ui.label(RichText::new(if t.follow_tempo { "Sigue" } else { "Fijo" }).size(12.0).color(if t.follow_tempo { theme::CYAN } else { theme::MUTED }));
+                    });
                     if ui.button("✖").on_hover_text("Quitar pista").clicked() {
                         remove = Some(i);
                     }
@@ -1066,12 +1101,12 @@ impl App {
             }
 
             ui.add_space(12.0);
-            tempo_ui::tempo_editor(ui, &mut s, pos_beat);
+            theme::card(ui, |ui| tempo_ui::tempo_editor(ui, &mut s, pos_beat));
 
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                ui.heading("Secciones");
-                if ui.button("＋ Sección en la posición actual").clicked() {
+                theme::caps(ui, "Secciones");
+                if theme::secondary(ui, "+ En el cursor").on_hover_text("Añade una sección en la posición actual").clicked() {
                     let n = s.sections.len() + 1;
                     s.sections.push(Section {
                         name: format!("Sección {n}"),
@@ -1084,7 +1119,7 @@ impl App {
             let bpb = s.beats_per_bar.max(1) as f64;
             egui::Grid::new("sections").num_columns(5).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
                 for (i, sec) in s.sections.iter_mut().enumerate() {
-                    ui.add(egui::TextEdit::singleline(&mut sec.name).desired_width(160.0));
+                    ui.add(egui::TextEdit::singleline(&mut sec.name).desired_width(160.0).text_color(theme::AMBER));
                     ui.add(egui::DragValue::new(&mut sec.beat).range(0.0..=100000.0).speed(0.25).suffix(" tiempos"));
                     ui.label(RichText::new(tempo_ui::bar_label(sec.beat, bpb)).weak());
                     ui.horizontal(|ui| {
@@ -1105,10 +1140,10 @@ impl App {
                 s.sections.remove(i);
             }
             ui.add_space(12.0);
-            let act = scene_ui::scene_editor(ui, &mut s, xr_connected, xr_snap.as_ref(), &mut scene_notice);
+            let act = theme::card(ui, |ui| scene_ui::scene_editor(ui, &mut s, xr_connected, xr_snap.as_ref(), &mut scene_notice));
             scene_send |= act.send;
             ui.add_space(12.0);
-            ui.label("Notas");
+            theme::caps(ui, "Notas");
             ui.add(egui::TextEdit::multiline(&mut s.notes).desired_rows(3).desired_width(f32::INFINITY));
         });
 
@@ -1172,7 +1207,7 @@ impl App {
         let pos = self.pos_secs();
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 74.0), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, Color32::from_gray(24));
+        painter.rect(rect, 10.0, theme::BG, Stroke::new(1.0, theme::LINE), egui::StrokeKind::Inside);
         if total <= 0.0 {
             painter.text(
                 rect.center(),
@@ -1197,7 +1232,7 @@ impl App {
                 let pk = env[a..b].iter().fold(0f32, |m, v| m.max(*v)).min(1.0);
                 let h = pk.sqrt() * half;
                 let x = rect.left() + px as f32;
-                painter.line_segment([egui::pos2(x, mid - h), egui::pos2(x, mid + h)], Stroke::new(1.0, Color32::from_rgb(70, 110, 160)));
+                painter.line_segment([egui::pos2(x, mid - h), egui::pos2(x, mid + h)], Stroke::new(1.0, Color32::from_rgb(0x4c, 0x78, 0xa0)));
             }
         }
         // Compases
@@ -1231,19 +1266,19 @@ impl App {
             }
             for sec in &s.sections {
                 let x = x_of(map.time_at_beat(sec.beat));
-                painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], Stroke::new(1.5, Color32::from_rgb(230, 170, 60)));
+                painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], Stroke::new(1.0, theme::AMBER.gamma_multiply(0.55)));
                 painter.text(
                     egui::pos2(x + 3.0, rect.top() + 2.0),
                     egui::Align2::LEFT_TOP,
                     &sec.name,
                     egui::FontId::proportional(11.0),
-                    Color32::from_rgb(240, 200, 120),
+                    theme::AMBER,
                 );
             }
         }
         // Cabezal
         let x = x_of(pos.min(total));
-        painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], Stroke::new(2.0, Color32::from_rgb(240, 80, 80)));
+        painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], Stroke::new(2.0, Color32::from_rgb(0xff, 0x5a, 0x5a)));
 
         if resp.clicked() || resp.dragged() {
             if let Some(p) = resp.interact_pointer_pos() {
@@ -1259,18 +1294,33 @@ impl App {
         let total = self.total_secs();
         let pos = self.pos_secs();
         ui.horizontal(|ui| {
-            let size = egui::vec2(46.0, 32.0);
-            if ui.add_sized(size, egui::Button::new("⏮")).on_hover_text("Al principio (Inicio)").clicked() {
+            let r10 = egui::CornerRadius::same(10);
+            if ui.add_sized([44.0, 44.0], egui::Button::new("⏮").fill(theme::ELEVATED).corner_radius(r10)).on_hover_text("Al principio (Inicio)").clicked() {
                 self.seek_secs(0.0);
             }
             let label = if self.is_playing() { "⏸" } else { "▶" };
-            if ui.add_sized(size, egui::Button::new(RichText::new(label).size(18.0))).on_hover_text("Reproducir / pausa (Espacio)").clicked() {
+            let play = egui::Button::new(RichText::new(label).size(18.0).color(theme::ON_AMBER)).fill(theme::AMBER).corner_radius(r10);
+            if ui.add_sized([64.0, 44.0], play).on_hover_text("Reproducir / pausa (Espacio)").clicked() {
                 self.toggle_play();
             }
-            ui.toggle_value(&mut self.looping, "⟲ Bucle").on_hover_text("Repetir la canción (L)");
+            let lp = self.looping;
+            let lb = egui::Button::new(RichText::new("⟲ Bucle").color(if lp { theme::AMBER } else { theme::TEXT }))
+                .fill(theme::ELEVATED)
+                .stroke(Stroke::new(1.0, if lp { theme::AMBER } else { theme::LINE }))
+                .corner_radius(r10)
+                .min_size(egui::vec2(0.0, 44.0));
+            if ui.add(lb).on_hover_text("Repetir la canción (L)").clicked() {
+                self.looping = !lp;
+            }
             if let Some(s) = self.selected.and_then(|id| self.lib.song(id)).cloned() {
                 let mut on = s.click_on;
-                if ui.toggle_value(&mut on, "Clic").on_hover_text("Metrónomo por su salida (C)").changed() {
+                let clic = egui::Button::new(RichText::new("● Clic").color(if on { theme::CYAN } else { theme::MUTED }))
+                    .fill(Color32::TRANSPARENT)
+                    .stroke(Stroke::new(1.0, if on { theme::CYAN } else { theme::LINE }))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .min_size(egui::vec2(0.0, 44.0));
+                if ui.add(clic).on_hover_text("Metrónomo por su salida (C)").clicked() {
+                    on = !on;
                     if let Some(sm) = self.lib.song_mut(s.id) {
                         sm.click_on = on;
                     }
@@ -1287,7 +1337,8 @@ impl App {
                         (beat_index as f64 % bpb) as u64 + 1
                     ))
                     .monospace()
-                    .size(16.0),
+                    .size(16.0)
+                    .color(theme::TEXT),
                 );
             }
             if !self.stretch_pending.is_empty() {
@@ -1307,7 +1358,7 @@ impl App {
             Some(e) => {
                 let sh = &e.shared;
                 let bad = sh.late.load(Relaxed) + sh.errors.load(Relaxed) + sh.over_budget.load(Relaxed);
-                let col = if bad == 0 { Color32::from_rgb(110, 190, 120) } else { Color32::from_rgb(235, 110, 90) };
+                let col = if bad == 0 { theme::OK } else { theme::DANGER };
                 let txt = format!(
                     "● {} · {} canales · {} Hz{}",
                     e.info.device,
@@ -1320,7 +1371,7 @@ impl App {
                 }
             }
             None => {
-                if ui.button(RichText::new("⚠ Sin audio — configurar").color(Color32::from_rgb(235, 110, 90))).clicked() {
+                if ui.button(RichText::new("⚠ Sin audio — configurar").color(theme::DANGER)).clicked() {
                     self.show_audio = true;
                 }
             }
@@ -1402,7 +1453,7 @@ impl App {
             }
             ui.separator();
             if let Some(e) = &self.engine_err {
-                ui.colored_label(Color32::from_rgb(235, 110, 90), e);
+                ui.colored_label(theme::DANGER, e);
             }
             if let Some(e) = &self.engine {
                 let sh = &e.shared;
@@ -1597,7 +1648,7 @@ impl App {
         if let Some(msg) = banner {
             egui::Panel::top("banner").show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(Color32::from_rgb(235, 160, 90), format!("⚠ {msg}"));
+                    ui.colored_label(theme::AMBER, format!("⚠ {msg}"));
                     if self.engine_err.is_none() && ui.small_button("Cerrar").clicked() {
                         self.notice = None;
                     }

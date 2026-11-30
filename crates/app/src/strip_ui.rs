@@ -177,7 +177,7 @@ fn eq_ui(ui: &mut egui::Ui, m: &XMixer, base: &str, bands: usize) {
 
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width().clamp(420.0, 760.0), 200.0), Sense::click_and_drag());
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 4.0, Color32::from_gray(22));
+    p.rect_filled(rect, 4.0, theme::BG);
     let x_of = |hz: f32| rect.left() + (hz.max(20.0).ln() - 20f32.ln()) / (20_000f32.ln() - 20f32.ln()) * rect.width();
     let hz_of = |x: f32| (20f32.ln() + ((x - rect.left()) / rect.width()).clamp(0.0, 1.0) * (20_000f32.ln() - 20f32.ln())).exp();
     let y_of = |db: f32| rect.center().y - db / 18.0 * (rect.height() / 2.0 - 6.0);
@@ -201,7 +201,7 @@ fn eq_ui(ui: &mut egui::Ui, m: &XMixer, base: &str, bands: usize) {
             egui::pos2(x_of(hz), y_of(db.clamp(-18.0, 18.0)))
         })
         .collect();
-    let curve_col = if eq_on { Color32::from_rgb(110, 200, 255) } else { Color32::from_gray(100) };
+    let curve_col = if eq_on { theme::CYAN } else { Color32::from_gray(100) };
     p.add(egui::Shape::line(pts, Stroke::new(2.0, curve_col)));
 
     // Puntos arrastrables
@@ -323,7 +323,7 @@ fn dyn_ui(ui: &mut egui::Ui, m: &XMixer, base: &str) {
     let expander = m.get_i32(&d("mode")).unwrap_or(0) == 1;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(180.0, 180.0), Sense::hover());
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 4.0, Color32::from_gray(22));
+    p.rect_filled(rect, 4.0, theme::BG);
     let to_pt = |i: f32, o: f32| egui::pos2(rect.left() + (i + 60.0) / 60.0 * rect.width(), rect.bottom() - (o + 60.0).clamp(0.0, 72.0) / 60.0 * rect.height());
     p.line_segment([to_pt(-60.0, -60.0), to_pt(0.0, 0.0)], Stroke::new(1.0, Color32::from_gray(60)));
     let out = |i: f32| -> f32 {
@@ -339,7 +339,7 @@ fn dyn_ui(ui: &mut egui::Ui, m: &XMixer, base: &str) {
         let i = -60.0 + k as f32;
         to_pt(i, out(i) + makeup)
     }).collect();
-    p.add(egui::Shape::line(pts, Stroke::new(2.0, Color32::from_rgb(240, 180, 80))));
+    p.add(egui::Shape::line(pts, Stroke::new(2.0, theme::AMBER)));
     p.text(rect.left_top() + egui::vec2(4.0, 2.0), egui::Align2::LEFT_TOP, "entrada → salida", egui::FontId::proportional(9.0), Color32::from_gray(110));
 }
 
@@ -428,9 +428,13 @@ impl App {
             let name = m.get_str(&format!("{base}/config/name")).unwrap_or_default();
             ui.label(RichText::new(format!("{}{}", xp::strip_label(kind, n), if name.is_empty() { String::new() } else { format!(" · {name}") })).strong().size(16.0));
             ui.add_space(12.0);
-            for t in &tabs {
-                ui.selectable_value(&mut tab, *t, t.label());
-            }
+            theme::segmented(ui, |ui| {
+                for t in &tabs {
+                    if theme::segment(ui, tab == *t, t.label(), theme::CYAN, theme::ON_CYAN, "") {
+                        tab = *t;
+                    }
+                }
+            });
         });
         ui.add_space(4.0);
         egui::ScrollArea::vertical().id_salt("strip_detail").show(ui, |ui| match tab {
