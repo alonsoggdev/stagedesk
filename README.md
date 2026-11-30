@@ -194,3 +194,7 @@ Esto es lo que no he podido comprobar sin tus aparatos, para que sepas dónde mi
 - **Windows** usa WASAPI (sin ASIO).
 - **Firma y notarización de Apple y firma de Windows** no están hechas (haría falta una cuenta de
   desarrollador de Apple y un certificado de firma de código). Mientras tanto, la firma «ad hoc» de arriba.
+
+## Tipografías
+
+La interfaz incluye Inter, Space Grotesk y JetBrains Mono (licencia SIL OFL; ver `crates/app/assets/fonts`).

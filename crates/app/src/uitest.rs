@@ -14,6 +14,7 @@ struct H {
 impl H {
     fn new() -> Self {
         let ctx = egui::Context::default();
+        theme::apply(&ctx);
         eprintln!("[ui] creando la app");
         let app = App::new(ctx.clone());
         eprintln!("[ui] app creada");

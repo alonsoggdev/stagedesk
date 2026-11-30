@@ -1002,7 +1002,7 @@ impl App {
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut s.name).font(egui::FontId::proportional(28.0)).desired_width(300.0).background_color(Color32::TRANSPARENT).text_color(theme::TEXT));
+                ui.add(egui::TextEdit::singleline(&mut s.name).font(theme::display(28.0)).desired_width(300.0).background_color(Color32::TRANSPARENT).text_color(theme::TEXT));
                 ui.add_space(12.0);
                 ui.label(theme::mono("Tempo original"));
                 ui.add(egui::DragValue::new(&mut s.bpm).range(20.0..=300.0).speed(0.1).suffix(" bpm"))

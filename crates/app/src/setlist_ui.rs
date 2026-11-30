@@ -63,7 +63,7 @@ impl App {
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut sl.name).font(egui::FontId::proportional(28.0)).desired_width(320.0).background_color(Color32::TRANSPARENT).text_color(theme::TEXT));
+                ui.add(egui::TextEdit::singleline(&mut sl.name).font(theme::display(28.0)).desired_width(320.0).background_color(Color32::TRANSPARENT).text_color(theme::TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let enabled = !sl.items.is_empty();
                     if ui

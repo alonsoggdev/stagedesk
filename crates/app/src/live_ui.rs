@@ -52,7 +52,7 @@ impl App {
         ui.vertical_centered(|ui| {
             ui.add_space(8.0);
             ui.label(RichText::new(format!("Canción {} de {}", cur + 1, set.items.len())).monospace().size(13.0).color(theme::MUTED));
-            ui.label(RichText::new(if cur_name.is_empty() { "…" } else { &cur_name }).size(64.0).strong().color(theme::TEXT));
+            ui.label(theme::display_text(if cur_name.is_empty() { "…" } else { &cur_name }, 72.0).color(theme::TEXT));
             if let Some(song) = set.items.get(cur).and_then(|i| self.lib.song(i.song_id)) {
                 ui.label(
                     RichText::new(format!("{}    {} / {}", tempo_ui::bpm_range(song), fmt_time(elapsed), fmt_time(dur)))

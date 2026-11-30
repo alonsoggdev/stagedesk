@@ -22,7 +22,38 @@ pub const ON_CYAN: Color32 = Color32::from_rgb(0x06, 0x22, 0x2b);
 pub const R_FIELD: u8 = 8;
 pub const R_PANEL: u8 = 12;
 
+/// Fuente de títulos (Space Grotesk Bold).
+pub fn display(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("display".into()))
+}
+
+/// Texto de título con la fuente de títulos.
+pub fn display_text(text: impl Into<String>, size: f32) -> RichText {
+    RichText::new(text.into()).font(display(size))
+}
+
+/// Carga las tres fuentes del diseño: Inter (texto), Space Grotesk (títulos) y JetBrains Mono (cifras).
+fn install_fonts(ctx: &egui::Context) {
+    use egui::{FontData, FontDefinitions, FontFamily};
+    use std::sync::Arc;
+    let mut fonts = FontDefinitions::default();
+    let mut add = |name: &str, bytes: &'static [u8]| {
+        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
+    };
+    add("inter", include_bytes!("../assets/fonts/Inter-Regular.otf"));
+    add("space-grotesk", include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf"));
+    add("jetbrains-mono", include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"));
+    // Las tipografías nuevas van primero; las de egui quedan detrás para los símbolos y emojis.
+    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "inter".into());
+    fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "jetbrains-mono".into());
+    let mut display = vec!["space-grotesk".to_owned()];
+    display.extend(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default().into_iter().filter(|n| n != "space-grotesk"));
+    fonts.families.insert(FontFamily::Name("display".into()), display);
+    ctx.set_fonts(fonts);
+}
+
 pub fn apply(ctx: &egui::Context) {
+    install_fonts(ctx);
     ctx.set_theme(egui::ThemePreference::Dark);
     ctx.global_style_mut(|s| {
         let v = &mut s.visuals;
@@ -111,7 +142,7 @@ pub fn caps(ui: &mut egui::Ui, text: &str) -> Response {
 
 /// Título grande de pantalla (28 px, negrita).
 pub fn title(ui: &mut egui::Ui, text: &str) -> Response {
-    ui.label(RichText::new(text).size(28.0).strong().color(TEXT))
+    ui.label(display_text(text, 28.0).color(TEXT))
 }
 
 /// Texto de datos (tiempos, cifras): monoespaciado y atenuado.
@@ -222,7 +253,7 @@ pub fn list_row(ui: &mut egui::Ui, selected: bool, title: &str, meta: &str) -> R
         p.rect_filled(rect, CornerRadius::same(10), ELEVATED.gamma_multiply(0.6));
     }
     let galley = |text: &str, font: FontId, color: Color32| p.layout_no_wrap(text.to_string(), font, color);
-    let g1 = galley(title, FontId::proportional(15.0), TEXT);
+    let g1 = galley(title, display(16.0), TEXT);
     let g2 = galley(meta, FontId::monospace(12.0), MUTED);
     let x = rect.left() + 14.0;
     let clip = ui.painter_at(Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(rect.right() - 6.0, rect.bottom())));
