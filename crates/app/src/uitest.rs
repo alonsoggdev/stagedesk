@@ -141,6 +141,11 @@ fn la_interfaz_se_dibuja_en_todas_las_pantallas_sin_bloquearse() {
             h.frames(8, "detalle de bus");
             h.app.mix_sel = Some((StripKind::Main, 1));
             h.frames(8, "detalle del principal");
+            for v in mixer_ui::MixView::ALL {
+                h.app.mix_view = v;
+                h.frames(6, "vista de la mesa");
+            }
+            h.app.mix_view = mixer_ui::MixView::Channels;
             h.app.mode = Mode::Edit;
 
             // 6. Bloqueo y resto.

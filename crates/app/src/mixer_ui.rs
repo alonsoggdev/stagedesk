@@ -28,6 +28,62 @@ pub fn strip_color(c: i32) -> Color32 {
     }
 }
 
+/// Qué parte de la mesa se ve: todas las tiras o un grupo (como el selector de vista del diseño).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MixView {
+    All,
+    Channels,
+    Aux,
+    Fx,
+    Buses,
+    Dca,
+    Master,
+}
+
+impl MixView {
+    pub const ALL: [MixView; 7] = [MixView::All, MixView::Channels, MixView::Aux, MixView::Fx, MixView::Buses, MixView::Dca, MixView::Master];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MixView::All => "Todo",
+            MixView::Channels => "Canales",
+            MixView::Aux => "Auxiliares",
+            MixView::Fx => "FX",
+            MixView::Buses => "Buses",
+            MixView::Dca => "DCA",
+            MixView::Master => "Master",
+        }
+    }
+
+    pub fn help(self) -> &'static str {
+        match self {
+            MixView::All => "Todas las tiras a la vez",
+            MixView::Channels => "Canales de entrada 1–16",
+            MixView::Aux => "Retorno auxiliar (Aux L/R)",
+            MixView::Fx => "Retornos y envíos de efectos 1–4",
+            MixView::Buses => "Buses de monitor y salidas 1–6",
+            MixView::Dca => "Faders de grupo y grupos de mute",
+            MixView::Master => "Salida principal L/R",
+        }
+    }
+
+    pub fn shows(self, kind: StripKind) -> bool {
+        match self {
+            MixView::All => true,
+            MixView::Channels => kind == StripKind::Channel,
+            MixView::Aux => kind == StripKind::AuxReturn,
+            MixView::Fx => matches!(kind, StripKind::FxReturn | StripKind::FxSend),
+            MixView::Buses => kind == StripKind::Bus,
+            MixView::Dca => false,
+            MixView::Master => kind == StripKind::Main,
+        }
+    }
+
+    pub fn shows_dca(self) -> bool {
+        matches!(self, MixView::All | MixView::Dca)
+    }
+}
+
 pub struct StripView {
     pub kind: StripKind,
     pub n: usize,
@@ -69,7 +125,7 @@ impl App {
                     Some(i) if !i.model.is_empty() => format!("Mesa ● {} ({})", i.model, i.name),
                     _ => "Mesa ● conectada".to_string(),
                 };
-                (txt, Color32::from_rgb(110, 190, 120))
+                (txt, theme::OK)
             }
             XStatus::Searching => ("Mesa: buscando…".into(), Color32::from_rgb(230, 150, 90)),
             XStatus::Off => ("Mesa: desactivada".into(), Color32::from_gray(140)),
@@ -158,8 +214,29 @@ impl App {
         }
         ui.separator();
 
+        // --- Selector de vista
+        let all_views = self.strip_views();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("VISTA").small().strong().color(theme::MUTED));
+            theme::segmented(ui, |ui| {
+                for v in MixView::ALL {
+                    let n = match v {
+                        MixView::All => all_views.len(),
+                        MixView::Dca => xp::NUM_DCA,
+                        _ => all_views.iter().filter(|s| v.shows(s.kind)).count(),
+                    };
+                    if theme::segment(ui, self.mix_view == v, &format!("{}  {n}", v.label()), theme::CYAN, theme::ON_CYAN, v.help()) {
+                        self.mix_view = v;
+                    }
+                }
+            });
+            ui.label(RichText::new(self.mix_view.help()).small().color(theme::MUTED));
+        });
+        ui.add_space(4.0);
+
         // --- Tiras
-        let views = self.strip_views();
+        let view = self.mix_view;
+        let views: Vec<StripView> = all_views.into_iter().filter(|s| view.shows(s.kind)).collect();
         let mut select: Option<(StripKind, usize)> = None;
         let mut sets: Vec<(String, f32)> = Vec::new();
         let mut mutes: Vec<(String, bool)> = Vec::new();
@@ -168,12 +245,13 @@ impl App {
                 for v in &views {
                     let b = xp::base(v.kind, v.n);
                     let selected = self.mix_sel == Some((v.kind, v.n));
-                    let frame = egui::Frame::group(ui.style()).fill(if selected { Color32::from_gray(44) } else { Color32::from_gray(30) });
+                    let frame = egui::Frame::group(ui.style()).fill(if selected { theme::ELEVATED } else { theme::PANEL });
                     frame.show(ui, |ui| {
                         ui.set_width(STRIP_W);
                         ui.vertical_centered(|ui| {
                             let bar = ui.allocate_exact_size(egui::vec2(STRIP_W - 8.0, 5.0), Sense::hover()).0;
-                            ui.painter().rect_filled(bar, 2.0, strip_color(v.color));
+                            let bar_col = if v.color == 0 && v.kind == StripKind::Bus { theme::VIOLET } else { strip_color(v.color) };
+                            ui.painter().rect_filled(bar, 2.0, bar_col);
                             let title = if v.name.is_empty() { v.label.clone() } else { v.name.clone() };
                             let r = ui.add(egui::Label::new(RichText::new(title).size(12.0).strong()).truncate().sense(Sense::click()));
                             if r.clicked() {
@@ -255,8 +333,10 @@ impl App {
         }
 
         ui.add_space(6.0);
-        self.dca_row(ui);
-        ui.add_space(6.0);
+        if self.mix_view.shows_dca() {
+            self.dca_row(ui);
+            ui.add_space(6.0);
+        }
         self.strip_detail(ui);
     }
 

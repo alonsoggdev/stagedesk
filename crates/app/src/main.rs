@@ -13,6 +13,7 @@ mod safety;
 mod scene_ui;
 mod setlist_ui;
 mod strip_ui;
+mod theme;
 mod update_ui;
 mod stretchjob;
 mod tempo_ui;
@@ -87,7 +88,7 @@ fn main() -> eframe::Result {
         "StageDeck",
         opts,
         Box::new(|cc| {
-            cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
+            theme::apply(&cc.egui_ctx);
             Ok(Box::new(App::new(cc.egui_ctx.clone())))
         }),
     )
@@ -162,6 +163,7 @@ struct App {
     close_ok: bool,
     xair: Option<stagedeck_xair::Mixer>,
     mix_sel: Option<(StripKind, usize)>,
+    mix_view: mixer_ui::MixView,
     strip_tab: strip_ui::StripTab,
     fx_slot: usize,
     midi: Option<MidiHub>,
@@ -269,6 +271,7 @@ impl App {
             close_ok: false,
             xair: None,
             mix_sel: None,
+            mix_view: mixer_ui::MixView::Channels,
             strip_tab: strip_ui::StripTab::Dyn,
             fx_slot: 1,
             midi: None,
@@ -816,11 +819,28 @@ impl App {
                 ui.separator();
                 ui.label(RichText::new(self.lib_path.display().to_string()).small().weak());
             });
-            if ui
-                .button(RichText::new("▶ Directo").color(Color32::from_rgb(235, 110, 100)))
-                .on_hover_text("Tocar una setlist")
-                .clicked()
-            {
+            ui.add_space(8.0);
+            let mode = self.mode;
+            let (mut go_edit, mut go_mix, mut go_live) = (false, false, false);
+            theme::segmented(ui, |ui| {
+                go_edit = theme::segment(ui, mode == Mode::Edit, "Editar", theme::AMBER, theme::ON_AMBER, "Canciones, setlists y arreglo de clips");
+                go_mix = theme::segment(ui, mode == Mode::Mixer, "Mesa XR18", theme::CYAN, theme::ON_CYAN, "Controlar la mesa de mezclas");
+                go_live = theme::segment(ui, mode == Mode::Live, "● Directo", theme::DANGER, Color32::WHITE, "Tocar una setlist");
+            });
+            if go_edit && mode != Mode::Edit {
+                if mode == Mode::Live {
+                    self.exit_live();
+                }
+                self.mode = Mode::Edit;
+                self.need_sync = Some(true);
+            }
+            if go_mix && mode != Mode::Mixer {
+                if mode == Mode::Live {
+                    self.exit_live();
+                }
+                self.mode = Mode::Mixer;
+            }
+            if go_live && mode != Mode::Live {
                 match self.selected_set.or(self.lib.setlists.first().map(|s| s.id)) {
                     Some(id) if self.lib.setlist(id).map(|s| !s.items.is_empty()).unwrap_or(false) => {
                         self.enter_live(id, 0, false, None)
@@ -828,15 +848,7 @@ impl App {
                     _ => self.notice = Some("Crea primero una setlist con canciones (pestaña Setlists).".into()),
                 }
             }
-            ui.toggle_value(&mut self.locked, "🔒 Bloquear edición")
-                .on_hover_text("Evita cambios accidentales en canciones y setlists (el directo, la mesa y el pedal siguen funcionando)");
-            let in_mixer = self.mode == Mode::Mixer;
-            if ui.selectable_label(in_mixer, "Mesa XR18").on_hover_text("Controlar la mesa de mezclas").clicked() {
-                self.mode = if in_mixer { Mode::Edit } else { Mode::Mixer };
-                if self.mode == Mode::Edit {
-                    self.need_sync = Some(true);
-                }
-            }
+            ui.add_space(8.0);
             if let Some((txt, col)) = self.upd_chip() {
                 if ui.button(RichText::new(txt).color(col).strong()).on_hover_text("Hay una versión nueva de StageDeck").clicked() {
                     self.upd.show = true;
@@ -860,7 +872,7 @@ impl App {
                 } else if self.dirty {
                     ("● guardando…", Color32::from_rgb(200, 200, 120))
                 } else {
-                    ("✔ guardado", Color32::from_rgb(110, 190, 120))
+                    ("✔ guardado", theme::OK)
                 };
                 ui.label(RichText::new(txt).color(col));
                 let (chip, ccol) = self.midi_chip();
