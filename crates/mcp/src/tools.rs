@@ -83,10 +83,7 @@ tracks[{name, path (WAV), out (salida base 1), out_count (1 mono / 2 estéreo), 
 clips[{src_beat, len_beats, pos_beat}] (vacío = archivo entero)}], \
 sections[{name, beat}], \
 tempo[{beat, bpm, ramp (bool: true = cambio gradual desde el punto anterior hasta este)}] (cambios respecto a bpm).";
-    let setlist_doc = "Campos de la setlist: name, items[{song_id, transition{kind, bars, secs}}]. La transición de cada elemento dice cómo se pasa \
-de esa canción a la siguiente. kind: Cut (bars = desplazamiento ± compases respecto al final; negativo = la siguiente entra antes y se corta la \
-anterior), Crossfade (bars = compases de solape), Fade (secs = duración del fundido de salida), TempoBridge (bars = compases en los que el tempo se \
-acerca al de la siguiente), Pause (se detiene hasta que se da a play), Tail (bars = compases antes del final en que entra la siguiente sin tocar volúmenes).";
+    let setlist_doc = "Campos de la setlist: name, items[{song_id, after_song}]. after_song se elige por canción y dice qué pasa al terminarla: \"Wait\" (por defecto: todo se detiene hasta que se da a play o se pulsa el pedal) o \"Continue\" (la siguiente empieza sola, sin hueco).";
 
     let t = |name: &'static str, d: &str, schema: Value, ro: bool, destructive: bool| Tool { name, description: d.to_string(), schema, read_only: ro, destructive };
     let id = |d: &str| schema(vec![("id", int(d))], &["id"]);
@@ -115,7 +112,7 @@ acerca al de la siguiente), Pause (se detiene hasta que se da a play), Tail (bar
         ], &["song_id", "op"]), false, false),
         t("list_setlists", "Lista las setlists con sus canciones y transiciones.", schema(vec![], &[]), true, false),
         t("get_setlist", "Devuelve una setlist completa.", id("Id de la setlist"), true, false),
-        t("create_setlist", &format!("Crea una setlist. {setlist_doc}"), schema(vec![("name", text("Nombre")), ("items", list("Canciones y transiciones", object("{song_id, transition}")))], &[]), false, false),
+        t("create_setlist", &format!("Crea una setlist. {setlist_doc}"), schema(vec![("name", text("Nombre")), ("items", list("Canciones y qué hacer al terminar cada una", object("{song_id, after_song}")))], &[]), false, false),
         t("update_setlist", &format!("Modifica una setlist fusionando un patch JSON (las listas se sustituyen enteras: para cambiar una transición manda `items` completa). {setlist_doc}"), schema(vec![("id", int("Id de la setlist")), ("patch", object("Cambios a fusionar"))], &["id", "patch"]), false, false),
         t("delete_setlist", "Borra una setlist (no borra las canciones). Confirma antes con el usuario.", id("Id de la setlist"), false, true),
         t("transport", "Reproducción de la canción seleccionada en la pantalla de edición: play, pause, toggle, restart, seek (seconds), loop (value), click (value).", schema(vec![
@@ -123,11 +120,11 @@ acerca al de la siguiente), Pause (se detiene hasta que se da a play), Tail (bar
             ("seconds", num("seek: posición en segundos")),
             ("value", boolean("loop/click: activar o desactivar")),
         ], &["action"]), false, false),
-        t("live_start", "Entra en modo directo con una setlist (queda cargada y en pausa, salvo play=true). test_transition=true toca el final de la canción `index` y el principio de la siguiente para probar su transición.", schema(vec![
+        t("live_start", "Entra en modo directo con una setlist (queda cargada y en pausa, salvo play=true). test_end=true toca el final de la canción `index` y el principio de la siguiente para probar cómo sale (esperar o seguir sola).", schema(vec![
             ("setlist_id", int("Id de la setlist")),
             ("index", int("Canción por la que empezar (base 0, por defecto 0)")),
             ("play", boolean("Empezar a sonar enseguida")),
-            ("test_transition", boolean("Probar la transición de esa canción a la siguiente")),
+            ("test_end", boolean("Probar el paso de esa canción a la siguiente")),
         ], &["setlist_id"]), false, false),
         t("live_control", "Controla el directo: play, pause, play_pause, next (corta y salta a la siguiente), prev (reinicia o vuelve a la anterior), restart, next_section, prev_section, goto (index, play), click (value). ¡Suena en directo: hazlo solo si el usuario lo pide!", schema(vec![
             ("action", choice("Acción", &["play", "pause", "play_pause", "next", "prev", "restart", "next_section", "prev_section", "goto", "click"])),

@@ -113,8 +113,8 @@ fn la_interfaz_se_dibuja_en_todas_las_pantallas_sin_bloquearse() {
             let sl = h.app.lib.add_setlist(stagedeck_project::Setlist {
                 name: "Set".into(),
                 items: vec![
-                    stagedeck_project::SetItem { song_id: id, transition: stagedeck_project::Transition::with_kind(stagedeck_project::TransKind::Crossfade) },
-                    stagedeck_project::SetItem { song_id: id2, transition: Default::default() },
+                    stagedeck_project::SetItem { song_id: id, after_song: stagedeck_project::AfterSong::Continue },
+                    stagedeck_project::SetItem::new(id2),
                 ],
                 ..Default::default()
             });

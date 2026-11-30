@@ -97,11 +97,11 @@ try:
 
     err, r = tool('create_song', {'name': 'Segundo', 'bpm': 120})
     sid2 = r['id']
-    err, r = tool('create_setlist', {'name': 'Concierto', 'items': [{'song_id': sid, 'transition': {'kind': 'Crossfade', 'bars': 2.0, 'secs': 4.0}}, {'song_id': sid2}]})
+    err, r = tool('create_setlist', {'name': 'Concierto', 'items': [{'song_id': sid, 'after_song': 'Continue'}, {'song_id': sid2}]})
     check('create_setlist', not err, str(r))
     slid = r['id']
-    err, r = tool('update_setlist', {'id': slid, 'patch': {'items': [{'song_id': sid, 'transition': {'kind': 'Pause'}}, {'song_id': sid2}]}})
-    check('update_setlist', not err and 'Pausa' in json.dumps(r, ensure_ascii=False), str(r))
+    err, r = tool('update_setlist', {'id': slid, 'patch': {'items': [{'song_id': sid, 'after_song': 'Wait'}, {'song_id': sid2}]}})
+    check('update_setlist', not err and 'Esperar' in json.dumps(r, ensure_ascii=False), str(r))
     err, r = tool('update_setlist', {'id': slid, 'patch': {'items': [{'song_id': 9999}]}})
     check('setlist rechaza canción inexistente', err, str(r))
     err, r = tool('list_setlists')

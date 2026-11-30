@@ -1,7 +1,7 @@
 //! Editor de setlists y sus transiciones.
 
 use super::*;
-use stagedeck_project::{SetItem, Setlist, TransKind, Transition};
+use stagedeck_project::{AfterSong, SetItem, Setlist};
 
 impl App {
     /// Lista de setlists en el panel izquierdo.
@@ -84,14 +84,14 @@ impl App {
                     }
                     for (sid, name) in &songs {
                         if ui.button(name).clicked() {
-                            sl.items.push(SetItem { song_id: *sid, transition: Transition::default() });
+                            sl.items.push(SetItem::new(*sid));
                             ui.close();
                         }
                     }
                 });
             });
             ui.label(
-                RichText::new("La transición de cada fila dice cómo se pasa de esa canción a la siguiente.").weak().small(),
+                RichText::new("El botón de cada fila elige qué pasa al terminar esa canción: esperar tu señal o seguir sola.").weak().small(),
             );
             ui.add_space(4.0);
 
@@ -99,7 +99,7 @@ impl App {
             let mut remove = None;
             let mut swap: Option<(usize, usize)> = None;
             egui::Grid::new("setitems").num_columns(6).spacing([10.0, 8.0]).striped(true).show(ui, |ui| {
-                for h in ["#", "Canción", "Transición a la siguiente", "", "Orden", ""] {
+                for h in ["#", "Canción", "Al terminar", "", "Orden", ""] {
                     ui.label(RichText::new(h).weak());
                 }
                 ui.end_row();
@@ -111,58 +111,28 @@ impl App {
                             ui.selectable_value(&mut it.song_id, *sid, name);
                         }
                     });
+                    let tip = match it.after_song {
+                        AfterSong::Wait => "Al acabar esta canción todo se detiene hasta que des a play o pises el pedal. Pulsa para que siga sola.",
+                        AfterSong::Continue => "Al acabar esta canción la siguiente empieza sola. Pulsa para que espere tu señal.",
+                    };
                     if i + 1 < n {
-                        let before = it.transition.kind;
-                        egui::ComboBox::from_id_salt(("trans", i))
-                            .selected_text(it.transition.kind.label())
-                            .width(210.0)
-                            .show_ui(ui, |ui| {
-                                for k in TransKind::ALL {
-                                    ui.selectable_value(&mut it.transition.kind, k, k.label());
-                                }
-                            });
-                        if it.transition.kind != before {
-                            it.transition = Transition::with_kind(it.transition.kind);
+                        let icon = if it.after_song == AfterSong::Wait { "⏸ " } else { "⏭ " };
+                        if ui.button(format!("{icon}{}", it.after_song.label())).on_hover_text(tip).clicked() {
+                            it.after_song = it.after_song.toggled();
                         }
-                        ui.horizontal(|ui| match it.transition.kind {
-                            TransKind::Cut => {
-                                ui.add(egui::DragValue::new(&mut it.transition.bars).range(-32.0..=32.0).speed(0.25).suffix(" compases"))
-                                    .on_hover_text("0 = justo al final. Negativo: la siguiente entra antes y se corta la anterior. Positivo: silencio entre las dos.");
-                            }
-                            TransKind::Crossfade | TransKind::Tail => {
-                                ui.add(egui::DragValue::new(&mut it.transition.bars).range(0.0..=32.0).speed(0.25).suffix(" compases"))
-                                    .on_hover_text("Cuántos compases antes del final entra la siguiente");
-                            }
-                            TransKind::TempoBridge => {
-                                ui.add(egui::DragValue::new(&mut it.transition.bars).range(1.0..=32.0).speed(0.25).suffix(" compases"))
-                                    .on_hover_text("En cuántos compases finales el tempo se acerca al de la siguiente");
-                            }
-                            TransKind::Fade => {
-                                ui.add(egui::DragValue::new(&mut it.transition.secs).range(0.5..=60.0).speed(0.1).suffix(" s"));
-                            }
-                            TransKind::Pause => {
-                                ui.label(RichText::new("espera play / pedal").weak());
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            if ui.button("▲").clicked() && i > 0 {
-                                swap = Some((i, i - 1));
-                            }
-                            if ui.button("▼").clicked() {
-                                swap = Some((i, i + 1));
-                            }
-                        });
                     } else {
                         ui.label(RichText::new("última canción").weak());
-                        ui.label("");
-                        ui.horizontal(|ui| {
-                            if ui.button("▲").clicked() && i > 0 {
-                                swap = Some((i, i - 1));
-                            }
-                        });
                     }
                     ui.horizontal(|ui| {
-                        if i + 1 < n && ui.button("▶ Probar").on_hover_text("Toca el final de esta canción y el principio de la siguiente").clicked() {
+                        if ui.button("▲").clicked() && i > 0 {
+                            swap = Some((i, i - 1));
+                        }
+                        if i + 1 < n && ui.button("▼").clicked() {
+                            swap = Some((i, i + 1));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if i + 1 < n && ui.button("▶ Probar").on_hover_text("Toca el final de esta canción y el principio de la siguiente, como saldrá en directo").clicked() {
                             live_from = Some((i, true));
                         }
                         if ui.button("✖").on_hover_text("Quitar de la setlist").clicked() {
@@ -174,7 +144,7 @@ impl App {
             });
             if let Some((a, b)) = swap {
                 if b < sl.items.len() {
-                    // Mover una canción lleva consigo su transición.
+                    // Mover una canción lleva consigo su opción.
                     sl.items.swap(a, b);
                 }
             }

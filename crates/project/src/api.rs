@@ -111,7 +111,7 @@ pub fn setlist_summary(sl: &Setlist, lib: &Library) -> Value {
         "songs": sl.items.iter().map(|i| json!({
             "song_id": i.song_id,
             "name": lib.song(i.song_id).map(|s| s.name.clone()).unwrap_or_else(|| "(borrada)".into()),
-            "transition_to_next": i.transition.describe(),
+            "after_song": i.after_song.label(),
         })).collect::<Vec<_>>(),
     })
 }
@@ -206,10 +206,11 @@ mod tests {
         let mut lib = Library::default();
         let a = lib.add_song(Song::default());
         let sl = Setlist::default();
-        let ok = patch_setlist(&sl, &json!({"items": [{"song_id": a, "transition": {"kind": "Crossfade", "bars": 2.0}}]}), &lib).unwrap();
-        assert_eq!(ok.items[0].transition.kind, crate::TransKind::Crossfade);
+        let ok = patch_setlist(&sl, &json!({"items": [{"song_id": a, "after_song": "Continue"}]}), &lib).unwrap();
+        assert_eq!(ok.items[0].song_id, a);
+        assert_eq!(ok.items[0].after_song, crate::AfterSong::Continue);
         assert!(patch_setlist(&sl, &json!({"items": [{"song_id": 999}]}), &lib).unwrap_err().contains("no existe"));
-        assert!(patch_setlist(&sl, &json!({"items": [{"song_id": a, "transition": {"kind": "Inventada"}}]}), &lib).is_err());
+        assert!(patch_setlist(&sl, &json!({"items": [{"song_id": a, "after_song": "Inventada"}]}), &lib).is_err());
     }
 
     fn song(lens: &[f64]) -> Song {
@@ -255,7 +256,7 @@ mod tests {
     fn resumenes() {
         let mut lib = Library::default();
         let a = lib.add_song(Song { name: "Uno".into(), ..Default::default() });
-        let sl = lib.add_setlist(Setlist { name: "Set".into(), items: vec![crate::SetItem { song_id: a, transition: Default::default() }], ..Default::default() });
+        let sl = lib.add_setlist(Setlist { name: "Set".into(), items: vec![crate::SetItem::new(a)], ..Default::default() });
         assert_eq!(song_summary(lib.song(a).unwrap())["name"], "Uno");
         let r = setlist_summary(lib.setlist(sl).unwrap(), &lib);
         assert_eq!(r["songs"][0]["name"], "Uno");

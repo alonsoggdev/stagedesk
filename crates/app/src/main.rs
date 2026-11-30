@@ -174,7 +174,7 @@ struct App {
     selected_set: Option<u64>,
     live: Option<live::Live>,
     live_click_on: bool,
-    prepared: HashMap<(u64, u64), live::Prepared>,
+    prepared: HashMap<u64, live::Prepared>,
     tab: Tab,
     arr: arrange::ArrState,
     undo: Vec<Song>,

@@ -1,21 +1,19 @@
-//! Modo directo: reproduce una setlist canción a canción con sus transiciones.
+//! Modo directo: reproduce una setlist canción a canción. Al terminar cada una, según lo que se haya
+//! elegido para esa canción, se detiene a esperar la señal o sigue sola con la siguiente.
 //!
 //! El motor solo tiene cargadas la canción en curso y la siguiente (una «ventana»): al terminar la
 //! primera, la ventana se corre una canción y se carga la siguiente en segundo plano. Así la memoria
 //! no crece con el tamaño de la setlist.
 
 use super::*;
-use stagedeck_engine::transition::{layout, Plan};
 use stagedeck_engine::{Item, PosMode, Program};
-use stagedeck_project::{Setlist, TempoMap, TempoPoint, TransKind, Transition};
+use stagedeck_project::{AfterSong, Setlist, TempoMap};
 
-/// Una canción lista para sonar, con lo que hace falta para encadenarla.
+/// Una canción lista para sonar.
 #[derive(Clone)]
 pub struct Prepared {
     pub song: EngineSong,
     pub total: u64,
-    /// Duración de un compás al final de la canción, en fotogramas.
-    pub bar_frames: u64,
     pub map: TempoMap,
 }
 
@@ -42,35 +40,7 @@ pub struct Live {
     pub scene_msg: String,
 }
 
-fn plan_of(t: &Transition) -> Plan {
-    match t.kind {
-        TransKind::Cut => Plan::Cut { offset_bars: t.bars },
-        TransKind::Crossfade => Plan::Crossfade { bars: t.bars },
-        TransKind::Fade => Plan::Fade { secs: t.secs },
-        TransKind::TempoBridge => Plan::Bridge,
-        TransKind::Pause => Plan::Pause,
-        TransKind::Tail => Plan::Tail { bars: t.bars },
-    }
-}
-
-fn variant_key(v: Option<(f64, f64)>) -> u64 {
-    match v {
-        None => 0,
-        Some((bars, bpm)) => bars.to_bits().rotate_left(17) ^ bpm.to_bits() ^ 1,
-    }
-}
-
 impl App {
-    /// Puente de tempo de `idx` hacia `idx + 1`, si la transición lo pide: (compases, tempo de destino).
-    fn bridge_for(&self, set: &Setlist, idx: usize) -> Option<(f64, f64)> {
-        let item = set.items.get(idx)?;
-        if item.transition.kind != TransKind::TempoBridge {
-            return None;
-        }
-        let next = self.lib.song(set.items.get(idx + 1)?.song_id)?;
-        Some((item.transition.bars.max(0.5), next.tempo_map().bpm_at_beat(0.0)))
-    }
-
     /// ¿Están cargados los WAV de la canción? Si no, lanza la carga.
     fn ensure_wavs(&mut self, song: &Song, ctx: &egui::Context) -> bool {
         let base = self.base_dir();
@@ -96,54 +66,26 @@ impl App {
         all
     }
 
-    fn song_end_beat(&self, song: &Song) -> f64 {
-        let base = self.base_dir();
-        let mut end = 0.0f64;
-        for t in &song.tracks {
-            if let Some(w) = self.cache.get(&resolve_path(&t.path, &base)) {
-                for r in self.track_runs(t, song.bpm, w) {
-                    end = end.max(r.end());
-                }
-            }
-        }
-        end
-    }
-
     /// Prepara el elemento `idx` de la setlist. Devuelve `true` cuando ya está listo.
     pub(crate) fn prepare(&mut self, set: &Setlist, idx: usize, ctx: &egui::Context) -> bool {
         let Some(item) = set.items.get(idx) else { return true };
         let Some(song) = self.lib.song(item.song_id).cloned() else { return true };
-        let var = self.bridge_for(set, idx);
-        let key = (song.id, variant_key(var));
-        if self.prepared.contains_key(&key) {
+        if self.prepared.contains_key(&song.id) {
             return true;
         }
         if !self.ensure_wavs(&song, ctx) {
             return false;
         }
-        let mut points = song.tempo.clone();
-        if let Some((bars, target)) = var {
-            let base_map = TempoMap::new(song.bpm, &song.tempo);
-            let end = self.song_end_beat(&song);
-            let start = (end - bars * song.beats_per_bar.max(1) as f64).max(0.0);
-            points.retain(|p| p.beat <= start);
-            points.push(TempoPoint { beat: start, bpm: base_map.bpm_at_beat(start), ramp: false });
-            points.push(TempoPoint { beat: end, bpm: target, ramp: true });
-        }
-        let map = TempoMap::new(song.bpm, &points);
+        let map = song.tempo_map();
         let Some(es) = self.build_song(&song, &map, ctx) else { return false };
-        let rate = self.engine.as_ref().map(|e| e.shared.sample_rate).unwrap_or(48_000) as f64;
         let total = es.total_frames();
-        let end_beat = map.beat_at_time(total as f64 / rate);
-        let bpm_end = map.bpm_at_beat((end_beat - 0.01).max(0.0));
-        let bar_frames = (song.beats_per_bar.max(1) as f64 * 60.0 / bpm_end * rate).round() as u64;
-        self.prepared.insert(key, Prepared { song: es, total, bar_frames, map });
+        self.prepared.insert(song.id, Prepared { song: es, total, map });
         true
     }
 
     pub(crate) fn prepared_for(&self, set: &Setlist, idx: usize) -> Option<&Prepared> {
         let item = set.items.get(idx)?;
-        self.prepared.get(&(item.song_id, variant_key(self.bridge_for(set, idx))))
+        self.prepared.get(&item.song_id)
     }
 
     pub(crate) fn song_name(&self, id: u64) -> String {
@@ -176,14 +118,14 @@ impl App {
         let mut used: Vec<usize> = a.song.tracks.iter().flat_map(|t| t.out_channels()).collect();
         if has_b {
             if let Some(b) = self.prepared_for(set, want.first + 1).cloned() {
-                let lay = layout(a.total, a.bar_frames, rate, plan_of(&set.items[want.first].transition));
-                items[0].env = Arc::new(lay.a_env.clone());
-                items.push(Item { song: b.song.clone(), start: lay.b_start, env: Arc::new(lay.b_env.clone()) });
-                starts.push(lay.b_start);
+                // La siguiente empieza justo donde acaba esta. Si para esta canción se eligió «esperar», la
+                // reproducción se detiene ahí y continúa al dar a «play».
+                items.push(Item { song: b.song.clone(), start: a.total, env: Arc::new(vec![]) });
+                starts.push(a.total);
                 totals.push(b.total);
                 names.push(self.song_name(set.items[want.first + 1].song_id));
-                if lay.stop {
-                    stops.push(lay.b_start);
+                if set.items[want.first].after_song == AfterSong::Wait {
+                    stops.push(a.total);
                 }
                 used.extend(b.song.tracks.iter().flat_map(|t| t.out_channels()));
             }
@@ -295,7 +237,7 @@ impl App {
         for first in [live.win_first, wanted] {
             for i in first..first + 3 {
                 if let Some(it) = set.items.get(i) {
-                    keep.insert((it.song_id, variant_key(self.bridge_for(&set, i))));
+                    keep.insert(it.song_id);
                 }
             }
         }
@@ -312,10 +254,10 @@ impl App {
                 idx = i;
             }
         }
-        // Parado justo en una pausa programada: aún se considera la canción anterior.
+        // Parado justo donde acaba una canción que espera la señal: aún se considera esa canción.
         if idx == 1 && !self.is_playing() && pos == live.starts[1] {
             if let Some(it) = set.items.get(live.win_first) {
-                if it.transition.kind == TransKind::Pause {
+                if it.after_song == AfterSong::Wait {
                     idx = 0;
                 }
             }

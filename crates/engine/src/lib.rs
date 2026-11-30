@@ -9,7 +9,6 @@ pub mod devices;
 pub mod midi;
 pub mod player;
 pub mod stretch;
-pub mod transition;
 pub mod testgen;
 pub mod wav;
 

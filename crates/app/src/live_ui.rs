@@ -79,7 +79,7 @@ impl App {
             if let Some(next) = set.items.get(cur + 1) {
                 let nname = self.lib.song(next.song_id).map(|s| s.name.clone()).unwrap_or_default();
                 ui.label(
-                    RichText::new(format!("Siguiente: {nname}   ·   {}", set.items[cur].transition.describe()))
+                    RichText::new(format!("Siguiente: {nname}   ·   {}", set.items[cur].after_song.describe()))
                         .size(18.0)
                         .color(Color32::from_rgb(150, 190, 230)),
                 );
@@ -145,7 +145,7 @@ impl App {
             for (i, it) in set.items.iter().enumerate() {
                 let name = self.lib.song(it.song_id).map(|s| s.name.clone()).unwrap_or_else(|| "(borrada)".into());
                 let txt = if i + 1 < set.items.len() {
-                    format!("{:>2}.  {}      → {}", i + 1, name, it.transition.describe())
+                    format!("{:>2}.  {}      {}", i + 1, name, if it.after_song == stagedeck_project::AfterSong::Wait { "⏸" } else { "⏭" })
                 } else {
                     format!("{:>2}.  {}", i + 1, name)
                 };

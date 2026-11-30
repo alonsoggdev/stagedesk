@@ -1,7 +1,7 @@
 # StageDeck
 
 DAW de escritorio para directo: banco de canciones, automatización de tempo con
-estirado de audio, edición de clips, setlists con transiciones, control por pedal
+estirado de audio, edición de clips, setlists (al acabar cada canción, esperar tu señal o seguir sola), control por pedal
 MIDI y control completo de una Behringer XR18 por OSC. Hecho en Rust. Objetivo
 principal: macOS (Apple Silicon). Windows es secundario.
 
@@ -14,7 +14,7 @@ funcionar** es la interfaz en pantalla y el trato con la XR18 real: eso es lo qu
 Mira «Cosas por verificar» al final.
 
 ```
-crates/engine     motor de audio, estirado, transiciones y entrada MIDI (biblioteca)
+crates/engine     motor de audio, estirado y entrada MIDI (biblioteca)
 crates/project    canciones, tempo, clips, setlists, escenas y MIDI (biblioteca)
 crates/xair       OSC y cliente de la XR18 con reconexión (biblioteca)
 crates/signalsmith  copia local del estirador de audio Signalsmith (MIT)
@@ -72,7 +72,7 @@ moverlo o sus bordes para recortarlo; imán a tiempo o compás; Ctrl+Z / Ctrl+Y 
 **Fase 5 · Setlists.** Pestaña «Setlists» (a la izquierda): crea una, añade canciones y elige para cada
 una cómo pasa a la siguiente: Corte (± compases), Solape, Fundido, Puente de tempo, Pausa (espera tu
 señal) o Cola. «▶ Probar» toca el final de una canción y el principio de la siguiente. **▶ Directo**
-abre la pantalla de directo: botones grandes, siguiente canción y transición a la vista, saltos de
+abre la pantalla de directo: botones grandes, siguiente canción y qué pasará al terminar la actual a la vista, saltos de
 sección. Solo se cargan en memoria la canción en curso y la siguiente.
 
 **Fase 6 · MIDI.** Botón **MIDI**: marca tu pedal, «＋ Añadir botón» y pulsa el botón del pedal para

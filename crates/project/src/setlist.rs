@@ -1,87 +1,75 @@
-//! Setlists: orden de canciones y cómo se encadena cada una con la siguiente.
+//! Setlists: el orden de las canciones y, para cada una, qué hace la reproducción al terminarla.
 
 use serde::{Deserialize, Serialize};
 
+/// Qué pasa cuando acaba una canción en directo.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum TransKind {
-    /// La siguiente empieza donde acaba la anterior, desplazada ± compases; si se adelanta, la
-    /// anterior se corta en seco.
+pub enum AfterSong {
+    /// Todo se detiene hasta que se da a «play» o se pulsa el pedal.
     #[default]
-    Cut,
-    /// La siguiente entra N compases antes del final mientras la anterior se va apagando.
-    Crossfade,
-    /// La anterior se apaga durante los últimos N segundos y la siguiente empieza a continuación.
-    Fade,
-    /// El tempo de la anterior se acerca poco a poco al de la siguiente en sus últimos N compases.
-    TempoBridge,
-    /// La anterior termina y todo se detiene hasta que des «play» (o pulses el pedal).
-    Pause,
-    /// La siguiente entra N compases antes del final y la anterior deja sonar su cola entera.
-    Tail,
+    Wait,
+    /// La siguiente canción empieza sola, nada más acabar esta.
+    Continue,
 }
 
-impl TransKind {
-    pub const ALL: [TransKind; 6] =
-        [TransKind::Cut, TransKind::Crossfade, TransKind::Fade, TransKind::TempoBridge, TransKind::Pause, TransKind::Tail];
-
+impl AfterSong {
     pub fn label(self) -> &'static str {
         match self {
-            TransKind::Cut => "Corte",
-            TransKind::Crossfade => "Solape (fundido cruzado)",
-            TransKind::Fade => "Fundido de salida",
-            TransKind::TempoBridge => "Puente de tempo",
-            TransKind::Pause => "Pausa (esperar señal)",
-            TransKind::Tail => "Cola",
+            AfterSong::Wait => "Esperar mi señal",
+            AfterSong::Continue => "Seguir sola",
+        }
+    }
+
+    /// Frase para la pantalla de directo.
+    pub fn describe(self) -> &'static str {
+        match self {
+            AfterSong::Wait => "Al terminar esta, esperará tu señal",
+            AfterSong::Continue => "Al terminar esta, seguirá sola",
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            AfterSong::Wait => AfterSong::Continue,
+            AfterSong::Continue => AfterSong::Wait,
         }
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
-#[serde(default)]
-pub struct Transition {
-    pub kind: TransKind,
-    /// Compases: desplazamiento (Corte, ±), solape (Solape, Cola) o duración del puente.
-    pub bars: f64,
-    /// Segundos del fundido de salida.
-    pub secs: f64,
+/// Lo que se lee de disco: acepta también el formato antiguo, con una «transition» por canción.
+#[derive(Deserialize)]
+struct RawItem {
+    song_id: u64,
+    after_song: Option<AfterSong>,
+    #[serde(default)]
+    transition: Option<serde_json::Value>,
 }
 
-impl Default for Transition {
-    fn default() -> Self {
-        Self { kind: TransKind::Cut, bars: 0.0, secs: 4.0 }
-    }
-}
-
-impl Transition {
-    pub fn describe(&self) -> String {
-        match self.kind {
-            TransKind::Cut if self.bars == 0.0 => "Corte al final".into(),
-            TransKind::Cut => format!("Corte {:+} compases", self.bars),
-            TransKind::Crossfade => format!("Solape de {} compases", self.bars),
-            TransKind::Fade => format!("Fundido de {} s", self.secs),
-            TransKind::TempoBridge => format!("Puente de tempo de {} compases", self.bars),
-            TransKind::Pause => "Pausa hasta la señal".into(),
-            TransKind::Tail => format!("Cola de {} compases", self.bars),
-        }
-    }
-
-    /// Valores razonables al cambiar de tipo en la interfaz.
-    pub fn with_kind(kind: TransKind) -> Self {
-        let bars = match kind {
-            TransKind::Cut | TransKind::Pause | TransKind::Fade => 0.0,
-            TransKind::Crossfade | TransKind::Tail => 2.0,
-            TransKind::TempoBridge => 4.0,
-        };
-        Self { kind, bars, secs: 4.0 }
+impl From<RawItem> for SetItem {
+    fn from(r: RawItem) -> Self {
+        let after_song = r.after_song.unwrap_or_else(|| {
+            // Antes: «Pausa» esperaba la señal y todas las demás encadenaban solas.
+            match r.transition.as_ref().and_then(|t| t.get("kind")).and_then(|k| k.as_str()) {
+                Some("Pause") | None => AfterSong::Wait,
+                Some(_) => AfterSong::Continue,
+            }
+        });
+        SetItem { song_id: r.song_id, after_song }
     }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(from = "RawItem")]
 pub struct SetItem {
     pub song_id: u64,
-    /// Cómo se pasa de esta canción a la siguiente (se ignora en la última).
-    #[serde(default)]
-    pub transition: Transition,
+    /// Qué hace la reproducción al terminar esta canción.
+    pub after_song: AfterSong,
+}
+
+impl SetItem {
+    pub fn new(song_id: u64) -> Self {
+        Self { song_id, after_song: AfterSong::Wait }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -108,41 +96,58 @@ mod tests {
         let mut lib = Library::default();
         let a = lib.add_song(Song::default());
         let b = lib.add_song(Song::default());
-        let sl = lib.add_setlist(Setlist {
-            items: vec![
-                SetItem { song_id: a, transition: Transition::default() },
-                SetItem { song_id: b, transition: Transition::with_kind(TransKind::Crossfade) },
-            ],
-            ..Default::default()
-        });
+        let sl = lib.add_setlist(Setlist { items: vec![SetItem::new(a), SetItem::new(b)], ..Default::default() });
         lib.remove_song(a);
         assert_eq!(lib.setlist(sl).unwrap().items.len(), 1);
         assert_eq!(lib.setlist(sl).unwrap().items[0].song_id, b);
     }
 
     #[test]
-    fn las_setlists_se_guardan_y_recuperan() {
+    fn cada_cancion_guarda_su_propia_opcion() {
         let dir = std::env::temp_dir().join(format!("stagedeck-set-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut lib = Library::default();
         let a = lib.add_song(Song::default());
+        let b = lib.add_song(Song::default());
         lib.add_setlist(Setlist {
             name: "Concierto".into(),
-            items: vec![SetItem { song_id: a, transition: Transition { kind: TransKind::Pause, bars: 0.0, secs: 4.0 } }],
+            items: vec![SetItem { song_id: a, after_song: AfterSong::Continue }, SetItem { song_id: b, after_song: AfterSong::Wait }],
             ..Default::default()
         });
         let f = dir.join("l.json");
         lib.save(&f).unwrap();
         let back = Library::load(&f).unwrap();
         assert_eq!(back, lib);
-        assert_eq!(back.setlists[0].items[0].transition.kind, TransKind::Pause);
+        let it = &back.setlists[0].items;
+        assert_eq!((it[0].after_song, it[1].after_song), (AfterSong::Continue, AfterSong::Wait));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn descripciones_legibles() {
-        assert_eq!(Transition::default().describe(), "Corte al final");
-        assert_eq!(Transition { kind: TransKind::Cut, bars: -2.0, secs: 0.0 }.describe(), "Corte -2 compases");
-        assert!(Transition::with_kind(TransKind::TempoBridge).describe().contains("4"));
+    fn el_formato_antiguo_con_transiciones_se_migra() {
+        let json = r#"{"version":1,"songs":[{"id":1,"name":"A"},{"id":2,"name":"B"},{"id":3,"name":"C"}],
+            "setlists":[{"id":1,"name":"Vieja","items":[
+                {"song_id":1,"transition":{"kind":"Crossfade","bars":2.0,"secs":4.0}},
+                {"song_id":2,"transition":{"kind":"Pause"}},
+                {"song_id":3}]}]}"#;
+        let lib: Library = serde_json::from_str(json).unwrap();
+        let it = &lib.setlists[0].items;
+        assert_eq!(it.iter().map(|i| i.song_id).collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert_eq!(it[0].after_song, AfterSong::Continue); // un solape o un corte encadenaba solo
+        assert_eq!(it[1].after_song, AfterSong::Wait); // la pausa esperaba la señal
+        assert_eq!(it[2].after_song, AfterSong::Wait);
+        // Y si ya trae la opción nueva, manda esa.
+        let nuevo: SetItem = serde_json::from_str(r#"{"song_id":9,"after_song":"Continue","transition":{"kind":"Pause"}}"#).unwrap();
+        assert_eq!(nuevo.after_song, AfterSong::Continue);
+        // Al guardar ya no se escribe la transición.
+        let out = serde_json::to_string(&lib).unwrap();
+        assert!(!out.contains("transition") && out.contains("after_song"));
+    }
+
+    #[test]
+    fn opciones_legibles() {
+        assert_eq!(AfterSong::Wait.label(), "Esperar mi señal");
+        assert!(AfterSong::Continue.describe().contains("seguirá sola"));
+        assert_eq!(AfterSong::Wait.toggled(), AfterSong::Continue);
     }
 }

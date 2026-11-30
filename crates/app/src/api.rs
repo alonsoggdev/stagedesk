@@ -128,7 +128,7 @@ impl App {
             "current_index": cur,
             "current": name(cur),
             "next": name(cur + 1),
-            "transition_to_next": set.items.get(cur).map(|i| i.transition.describe()),
+            "after_song": set.items.get(cur).map(|i| i.after_song.label()),
             "scene": live.scene_msg,
         })
     }
@@ -415,7 +415,7 @@ impl App {
                     return Err(format!("La setlist tiene {} canciones", set.items.len()));
                 }
                 let play = p.get("play").and_then(|v| v.as_bool()).unwrap_or(false);
-                let test = p.get("test_transition").and_then(|v| v.as_bool()).unwrap_or(false);
+                let test = p.get("test_end").and_then(|v| v.as_bool()).unwrap_or(false);
                 if self.engine.is_none() {
                     return Err("No hay dispositivo de audio abierto".into());
                 }
