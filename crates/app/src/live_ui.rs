@@ -78,7 +78,7 @@ impl App {
                 });
             } else if waiting {
                 ui.label(
-                    RichText::new("⏸  A LA ESPERA — pulsa Play (o el pedal) para continuar")
+                    RichText::new(format!("{}  A LA ESPERA — pulsa Play (o el pedal) para continuar", crate::icons::PAUSE))
                         .size(22.0)
                         .strong()
                         .color(theme::AMBER),
@@ -109,19 +109,19 @@ impl App {
             let r14 = egui::CornerRadius::same(14);
             ui.horizontal(|ui| {
                 ui.add_space((ui.available_width() / 2.0 - 280.0).max(0.0));
-                if ui.add_sized(big, egui::Button::new(RichText::new("⏮ Anterior").size(18.0)).corner_radius(r14)).on_hover_text("Reinicia la canción; con un doble toque, la anterior (P)").clicked() {
+                if ui.add_sized(big, egui::Button::new(RichText::new(format!("{} Anterior", crate::icons::SKIP_BACK)).size(18.0)).corner_radius(r14)).on_hover_text("Reinicia la canción; con un doble toque, la anterior (P)").clicked() {
                     act_prev = true;
                 }
-                if ui.add_sized(big, egui::Button::new(RichText::new("↺ Inicio").size(18.0)).corner_radius(r14)).on_hover_text("Vuelve al principio de esta canción (Inicio)").clicked() {
+                if ui.add_sized(big, egui::Button::new(RichText::new(format!("{} Inicio", crate::icons::ARROW_COUNTER_CLOCKWISE)).size(18.0)).corner_radius(r14)).on_hover_text("Vuelve al principio de esta canción (Inicio)").clicked() {
                     act_restart = true;
                 }
-                let lbl = if playing { "⏸ Pausa" } else { "▶ Play" };
+                let lbl = if playing { format!("{} Pausa", crate::icons::PAUSE) } else { format!("{} Play", crate::icons::PLAY) };
                 let (pf, pc) = if playing { (theme::ELEVATED, theme::TEXT) } else { (theme::AMBER, theme::ON_AMBER) };
                 let pb = egui::Button::new(RichText::new(lbl).size(24.0).strong().color(pc)).fill(pf).stroke(Stroke::new(1.0, theme::AMBER)).corner_radius(r14);
                 if ui.add_sized([180.0, 84.0], pb).on_hover_text("Espacio").clicked() {
                     act_play = true;
                 }
-                if ui.add_sized(big, egui::Button::new(RichText::new("Siguiente ⏭").size(18.0)).corner_radius(r14)).on_hover_text("Corta y salta a la siguiente canción (N)").clicked() {
+                if ui.add_sized(big, egui::Button::new(RichText::new(format!("Siguiente {}", crate::icons::SKIP_FORWARD)).size(18.0)).corner_radius(r14)).on_hover_text("Corta y salta a la siguiente canción (N)").clicked() {
                     act_next = true;
                 }
             });
@@ -129,17 +129,17 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add_space((ui.available_width() / 2.0 - 160.0).max(0.0));
                 let mut click_on = self.live_click_on;
-                let cb = egui::Button::new(RichText::new("● Clic").color(if click_on { theme::CYAN } else { theme::MUTED }))
+                let cb = egui::Button::new(RichText::new(format!("{} Clic", crate::icons::METRONOME)).color(if click_on { theme::CYAN } else { theme::MUTED }))
                     .fill(Color32::TRANSPARENT)
                     .stroke(Stroke::new(1.0, if click_on { theme::CYAN } else { theme::LINE }));
                 if ui.add(cb).on_hover_text("Metrónomo por su salida (C)").clicked() {
                     click_on = !click_on;
                     self.live_click_on = click_on;
                 }
-                if theme::secondary(ui, "◀ Sección").clicked() {
+                if theme::secondary(ui, &format!("{} Sección", crate::icons::CARET_LEFT)).clicked() {
                     act_section = Some(-1);
                 }
-                if theme::secondary(ui, "Sección ▶").clicked() {
+                if theme::secondary(ui, &format!("Sección {}", crate::icons::CARET_RIGHT)).clicked() {
                     act_section = Some(1);
                 }
             });
@@ -170,8 +170,8 @@ impl App {
                 let name = self.lib.song(it.song_id).map(|s| s.name.clone()).unwrap_or_else(|| "(borrada)".into());
                 let meta = match (i + 1 < set.items.len(), it.after_song) {
                     (false, _) => "última canción".to_string(),
-                    (true, stagedeck_project::AfterSong::Wait) => "⏸ al terminar, espera tu señal".to_string(),
-                    (true, _) => "⏭ al terminar, sigue sola".to_string(),
+                    (true, stagedeck_project::AfterSong::Wait) => format!("{} al terminar, espera tu señal", crate::icons::PAUSE),
+                    (true, _) => format!("{} al terminar, sigue sola", crate::icons::SKIP_FORWARD),
                 };
                 let r = theme::list_row(ui, i == cur, &format!("{}.  {}", i + 1, name), &meta);
                 if r.double_clicked() {

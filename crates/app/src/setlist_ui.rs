@@ -63,11 +63,11 @@ impl App {
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut sl.name).font(theme::display(28.0)).desired_width(320.0).background_color(Color32::TRANSPARENT).text_color(theme::TEXT));
+                ui.add(egui::TextEdit::singleline(&mut sl.name).font(theme::display(28.0)).desired_width(320.0).frame(egui::Frame::NONE).text_color(theme::TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let enabled = !sl.items.is_empty();
                     if ui
-                        .add_enabled(enabled, egui::Button::new(RichText::new("▶ Tocar en directo").size(15.0).strong().color(Color32::WHITE)).fill(theme::DANGER).corner_radius(egui::CornerRadius::same(10)).min_size(egui::vec2(0.0, 38.0)))
+                        .add_enabled(enabled, egui::Button::new(RichText::new(format!("{} Tocar en directo", crate::icons::PLAY)).size(15.0).strong().color(Color32::WHITE)).fill(theme::DANGER).corner_radius(egui::CornerRadius::same(10)).min_size(egui::vec2(0.0, 38.0)))
                         .on_hover_text("Abre la pantalla de directo con esta setlist")
                         .clicked()
                     {
@@ -117,7 +117,7 @@ impl App {
                     };
                     if i + 1 < n {
                         let wait = it.after_song == AfterSong::Wait;
-                        let (icon, col) = if wait { ("⏸ ", theme::CYAN) } else { ("⏭ ", theme::MUTED) };
+                        let (icon, col) = if wait { (format!("{} ", crate::icons::PAUSE), theme::CYAN) } else { (format!("{} ", crate::icons::SKIP_FORWARD), theme::MUTED) };
                         let pill = egui::Button::new(RichText::new(format!("{icon}{}", it.after_song.label())).strong().color(col))
                             .fill(if wait { theme::CYAN.gamma_multiply(0.15) } else { Color32::TRANSPARENT })
                             .stroke(Stroke::new(1.0, if wait { theme::CYAN } else { theme::LINE }))
@@ -129,18 +129,18 @@ impl App {
                         ui.label(RichText::new("última canción").weak());
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("▲").clicked() && i > 0 {
+                        if theme::icon_button(ui, crate::icons::CARET_UP, false, theme::AMBER, "Subir una posición").clicked() && i > 0 {
                             swap = Some((i, i - 1));
                         }
-                        if i + 1 < n && ui.button("▼").clicked() {
+                        if i + 1 < n && theme::icon_button(ui, crate::icons::CARET_DOWN, false, theme::AMBER, "Bajar una posición").clicked() {
                             swap = Some((i, i + 1));
                         }
                     });
                     ui.horizontal(|ui| {
-                        if i + 1 < n && ui.button("▶ Probar").on_hover_text("Toca el final de esta canción y el principio de la siguiente, como saldrá en directo").clicked() {
+                        if i + 1 < n && ui.button(format!("{} Probar", crate::icons::PLAY)).on_hover_text("Toca el final de esta canción y el principio de la siguiente, como saldrá en directo").clicked() {
                             live_from = Some((i, true));
                         }
-                        if ui.button("✖").on_hover_text("Quitar de la setlist").clicked() {
+                        if theme::icon_button(ui, crate::icons::X, false, theme::DANGER, "Quitar de la setlist (no borra la canción)").clicked() {
                             remove = Some(i);
                         }
                     });

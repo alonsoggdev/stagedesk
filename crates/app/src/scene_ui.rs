@@ -109,7 +109,7 @@ pub fn scene_editor(ui: &mut egui::Ui, s: &mut Song, connected: bool, snap: Opti
             if let (true, Some(snap)) = (connected, snap) {
                 let diffs = sc.diff(|a| snap.get(a).cloned());
                 if diffs.is_empty() {
-                    ui.label(RichText::new("✔ La mesa está igual que la escena.").color(theme::OK));
+                    ui.label(RichText::new(format!("{} La mesa está igual que la escena.", crate::icons::CHECK)).color(theme::OK));
                 } else {
                     ui.collapsing(format!("{} diferencias con la mesa ahora", diffs.len()), |ui| {
                         for d in diffs.iter().take(40) {

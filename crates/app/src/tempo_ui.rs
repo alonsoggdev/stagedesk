@@ -58,7 +58,7 @@ pub fn tempo_editor(ui: &mut egui::Ui, s: &mut Song, pos_beat: f64) {
             theme::switch(ui, &mut p.ramp).on_hover_text(
                 "Activada: el tempo cambia poco a poco desde el punto anterior hasta este. Desactivada: cambia de golpe.",
             );
-            if ui.button("✖").clicked() {
+            if theme::icon_button(ui, crate::icons::X, false, theme::DANGER, "Quitar este cambio de tempo").clicked() {
                 rm = Some(i);
             }
             ui.end_row();

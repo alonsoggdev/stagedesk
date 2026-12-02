@@ -194,13 +194,13 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Song, st: &mut ArrState, cx: &ArrCtx, full
         let (mut split, mut dup, mut copy, mut cut, mut paste) = (false, false, false, false, false);
         let can_paste = st.clipboard.is_some();
         tool_group(ui, |ui| {
-            split = tool(ui, true, "✂", "Dividir en el cabezal (S). Si hay clips seleccionados, solo en sus pistas.").clicked();
+            split = tool(ui, true, crate::icons::SCISSORS, "Dividir en el cabezal (S). Si hay clips seleccionados, solo en sus pistas.").clicked();
         });
         tool_group(ui, |ui| {
-            dup = tool(ui, have_range, "⧉", "Duplicar rango: inserta una copia justo después (Ctrl+D). Elige el rango arrastrando sobre la regla.").clicked();
-            copy = tool(ui, have_range, "📋", "Copiar el rango (Ctrl+C)").clicked();
-            cut = tool(ui, have_range, "✄", "Cortar: copia el rango y lo borra cerrando el hueco (Ctrl+X)").clicked();
-            paste = tool(ui, can_paste, "📥", "Pegar en el cabezal: inserta lo copiado y desplaza el resto (Ctrl+V)").clicked();
+            dup = tool(ui, have_range, crate::icons::STACK_PLUS, "Duplicar rango: inserta una copia justo después (Ctrl+D). Elige el rango arrastrando sobre la regla.").clicked();
+            copy = tool(ui, have_range, crate::icons::COPY_SIMPLE, "Copiar el rango (Ctrl+C)").clicked();
+            cut = tool(ui, have_range, crate::icons::ARROWS_IN_LINE_HORIZONTAL, "Cortar: copia el rango y lo borra cerrando el hueco (Ctrl+X)").clicked();
+            paste = tool(ui, can_paste, crate::icons::CLIPBOARD_TEXT, "Pegar en el cabezal: inserta lo copiado y desplaza el resto (Ctrl+V)").clicked();
         });
         if split || split_k {
             let tracks: Vec<usize> = st.sel.iter().map(|(t, _)| *t).collect();
@@ -237,9 +237,9 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Song, st: &mut ArrState, cx: &ArrCtx, full
         let any_sel = !st.sel.is_empty();
         let (mut del_range, mut empty_range, mut del_clips) = (false, false, false);
         tool_group(ui, |ui| {
-            del_range = tool(ui, have_range, "🗑", "Borrar rango: lo borra y cierra el hueco").clicked();
-            empty_range = tool(ui, have_range, "☐", "Vaciar rango: lo borra dejando el hueco").clicked();
-            del_clips = tool(ui, any_sel, "✖", "Borrar los clips seleccionados (Supr)").clicked();
+            del_range = tool(ui, have_range, crate::icons::TRASH, "Borrar rango: lo borra y cierra el hueco").clicked();
+            empty_range = tool(ui, have_range, crate::icons::ERASER, "Vaciar rango: lo borra dejando el hueco").clicked();
+            del_clips = tool(ui, any_sel, crate::icons::X, "Borrar los clips seleccionados (Supr)").clicked();
         });
         if del_range || (del_k && have_range && st.sel.is_empty()) {
             let (a, b) = st.range.unwrap();
@@ -271,8 +271,8 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Song, st: &mut ArrState, cx: &ArrCtx, full
         }
         let (mut undo, mut redo) = (false, false);
         tool_group(ui, |ui| {
-            undo = tool(ui, true, "↶", "Deshacer (Ctrl+Z)").clicked();
-            redo = tool(ui, true, "↷", "Rehacer (Ctrl+Y)").clicked();
+            undo = tool(ui, true, crate::icons::UNDO, "Deshacer (Ctrl+Z)").clicked();
+            redo = tool(ui, true, crate::icons::REDO, "Rehacer (Ctrl+Y)").clicked();
         });
         if undo || undo_k {
             out.undo = true;
@@ -281,16 +281,16 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Song, st: &mut ArrState, cx: &ArrCtx, full
             out.redo = true;
         }
         tool_group(ui, |ui| {
-            ui.label(RichText::new("🧲").color(crate::theme::CYAN)).on_hover_text("Imán: lo que arrastras se ajusta a la rejilla");
+            ui.label(RichText::new(crate::icons::MAGNET).size(16.0).color(crate::theme::CYAN)).on_hover_text("Imán: lo que arrastras se ajusta a la rejilla");
             egui::ComboBox::from_id_salt("snap").selected_text(st.snap.label()).width(110.0).show_ui(ui, |ui| {
                 for sn in [Snap::Free, Snap::Quarter, Snap::Half, Snap::Beat, Snap::Bar] {
                     ui.selectable_value(&mut st.snap, sn, sn.label());
                 }
             });
-            if tool(ui, true, "−", "Alejar el zoom").clicked() {
+            if tool(ui, true, crate::icons::MINUS, "Alejar el zoom").clicked() {
                 st.ppb = (st.ppb / 1.25).max(2.0);
             }
-            if tool(ui, true, "+", "Acercar el zoom").clicked() {
+            if tool(ui, true, crate::icons::PLUS, "Acercar el zoom").clicked() {
                 st.ppb = (st.ppb * 1.25).min(120.0);
             }
         });

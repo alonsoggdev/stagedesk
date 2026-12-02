@@ -5,7 +5,7 @@ use stagedeck_xair::params::{self as xp, StripKind};
 use stagedeck_xair::{Config as XConfig, Mixer as XMixer, Status as XStatus, Timing};
 
 pub const STRIP_W: f32 = 78.0;
-pub const FADER_H: f32 = 200.0;
+pub const FADER_H: f32 = 160.0;
 
 /// Color de la tira según el valor `config/color` de la mesa (0 = sin color).
 pub fn strip_color(c: i32) -> Color32 {

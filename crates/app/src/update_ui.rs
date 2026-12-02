@@ -241,9 +241,9 @@ impl App {
 
     pub(crate) fn upd_chip(&self) -> Option<(String, Color32)> {
         match &self.upd.status {
-            UpStatus::Available(r) => Some((format!("⬆ Actualizar a {}", r.version), theme::CYAN)),
-            UpStatus::Downloading { .. } => Some(("⬇ Descargando…".into(), theme::CYAN)),
-            UpStatus::Ready { rel, .. } => Some((format!("⬆ {} lista: reiniciar", rel.version), theme::OK)),
+            UpStatus::Available(r) => Some((format!("{} Actualizar a {}", crate::icons::ARROW_CIRCLE_UP, r.version), theme::CYAN)),
+            UpStatus::Downloading { .. } => Some((format!("{} Descargando…", crate::icons::DOWNLOAD_SIMPLE), theme::CYAN)),
+            UpStatus::Ready { rel, .. } => Some((format!("{} {} lista: reiniciar", crate::icons::ARROW_CIRCLE_UP, rel.version), theme::OK)),
             _ => None,
         }
     }
@@ -268,7 +268,7 @@ impl App {
                     });
                 }
                 UpStatus::UpToDate => {
-                    ui.colored_label(theme::OK, "✔ Tienes la última versión.");
+                    ui.colored_label(theme::OK, &format!("{} Tienes la última versión.", crate::icons::CHECK));
                 }
                 UpStatus::Error(e) => {
                     ui.colored_label(theme::AMBER, e);
@@ -291,7 +291,7 @@ impl App {
                     if let upd::InstallKind::Unsupported(why) = &self.upd.install {
                         ui.label(RichText::new(format!("Esta copia no se puede actualizar sola ({why}). Descarga la versión nueva a mano.")).weak());
                     }
-                    if ui.button(RichText::new("⬇ Descargar y preparar").strong()).clicked() {
+                    if ui.button(RichText::new(format!("{} Descargar y preparar", crate::icons::DOWNLOAD_SIMPLE)).strong()).clicked() {
                         download = true;
                     }
                 }
@@ -302,7 +302,7 @@ impl App {
                 UpStatus::Ready { .. } => {
                     ui.label("Descargada y verificada. Al reiniciar se instala y StageDeck se abre sola (se guarda todo antes; la versión anterior queda en ~/StageDeck/version-anterior).");
                     let can = self.upd_can_apply();
-                    if ui.add_enabled(can.is_ok(), egui::Button::new(RichText::new("↻ Reiniciar e instalar").strong())).clicked() {
+                    if ui.add_enabled(can.is_ok(), egui::Button::new(RichText::new(format!("{} Reiniciar e instalar", crate::icons::ARROW_CLOCKWISE)).strong())).clicked() {
                         apply = true;
                     }
                     if let Err(e) = can {

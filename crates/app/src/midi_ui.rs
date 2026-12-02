@@ -189,7 +189,7 @@ impl App {
 
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Botones").strong());
-                if ui.button("＋ Añadir botón").clicked() {
+                if ui.button(format!("{} Añadir botón", crate::icons::PLUS)).clicked() {
                     m.bindings.push(Binding {
                         trigger: Trigger { kind: TriggerKind::Note, channel: 0, number: 60 },
                         press: Some(Action::PlayPause),
@@ -238,7 +238,7 @@ impl App {
                     changed |= act_combo(ui, ("press", i), &mut b.press, true);
                     changed |= act_combo(ui, ("hold", i), &mut b.hold, true);
                     changed |= act_combo(ui, ("dbl", i), &mut b.double, true);
-                    if ui.button("✖").clicked() {
+                    if theme::icon_button(ui, crate::icons::X, false, theme::DANGER, "Quitar este botón").clicked() {
                         remove = Some(i);
                     }
                     ui.end_row();

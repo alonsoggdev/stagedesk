@@ -43,12 +43,19 @@ fn install_fonts(ctx: &egui::Context) {
     add("inter", include_bytes!("../assets/fonts/Inter-Regular.otf"));
     add("space-grotesk", include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf"));
     add("jetbrains-mono", include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"));
+    add("phosphor", include_bytes!("../assets/fonts/Phosphor.ttf"));
     // Las tipografías nuevas van primero; las de egui quedan detrás para los símbolos y emojis.
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "inter".into());
     fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "jetbrains-mono".into());
     let mut display = vec!["space-grotesk".to_owned()];
     display.extend(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default().into_iter().filter(|n| n != "space-grotesk"));
     fonts.families.insert(FontFamily::Name("display".into()), display);
+    // Los iconos (Phosphor) van como respaldo de todas las familias: están en la zona privada de Unicode.
+    for fam in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name("display".into())] {
+        let list = fonts.families.entry(fam).or_default();
+        // Primero: solo tiene iconos (zona privada de Unicode), así no pisa ninguna letra.
+        list.insert(0, "phosphor".into());
+    }
     ctx.set_fonts(fonts);
 }
 
@@ -109,7 +116,8 @@ pub fn segment(ui: &mut egui::Ui, active: bool, text: &str, accent: Color32, on_
     let b = egui::Button::new(egui::RichText::new(text).strong().color(color))
         .fill(fill)
         .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(R_FIELD));
+        .corner_radius(CornerRadius::same(R_FIELD))
+        .min_size(egui::vec2(0.0, 30.0));
     let r = ui.add(b);
     let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
     r.clicked()
@@ -124,6 +132,7 @@ pub fn segmented<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> 
         .inner_margin(egui::Margin::same(3))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding = egui::vec2(14.0, 6.0);
             ui.horizontal(add).inner
         })
         .inner
@@ -221,7 +230,8 @@ pub fn status_dot(ui: &mut egui::Ui, text: &str, color: Color32) {
         ui.spacing_mut().item_spacing.x = 6.0;
         let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
         ui.painter().circle_filled(r.center(), 4.0, color);
-        ui.label(RichText::new(text).size(12.0).color(MUTED));
+        let clean = text.replace('●', "");
+        ui.label(RichText::new(clean.trim()).size(12.0).color(MUTED));
     });
 }
 
@@ -289,4 +299,18 @@ pub fn pill_tabs<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, items: &
             }
         }
     });
+}
+
+/// Casilla de silenciar: cuadrado de 22 px; rojo con un altavoz tachado cuando está silenciada.
+pub fn mute_toggle(ui: &mut egui::Ui, muted: &mut bool) -> Response {
+    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::click());
+    if resp.clicked() {
+        *muted = !*muted;
+        resp.mark_changed();
+    }
+    let (fill, fg, stroke) = if *muted { (DANGER, Color32::WHITE, Stroke::NONE) } else { (ELEVATED, MUTED, Stroke::new(1.0, LINE)) };
+    ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+    let glyph = if *muted { crate::icons::SPEAKER_SLASH } else { crate::icons::SPEAKER_HIGH };
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), fg);
+    resp.on_hover_text(if *muted { "Silenciada: pulsa para que suene" } else { "Pulsa para silenciar esta pista" })
 }
