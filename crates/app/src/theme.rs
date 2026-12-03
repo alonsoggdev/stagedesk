@@ -63,7 +63,9 @@ pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx);
     ctx.set_theme(egui::ThemePreference::Dark);
     ctx.global_style_mut(|s| {
+        s.interaction.selectable_labels = false;
         let v = &mut s.visuals;
+        v.interact_cursor = Some(egui::CursorIcon::PointingHand);
         v.dark_mode = true;
         v.panel_fill = PANEL;
         v.window_fill = PANEL;

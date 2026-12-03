@@ -34,7 +34,8 @@ impl H {
                 ..Default::default()
             };
             let app = &mut self.app;
-            let _ = self.ctx.run_ui(input, |ui| app.draw(ui));
+            let mut out = self.ctx.run_ui(input, |ui| app.draw(ui));
+            out.textures_delta.clear();
             let ms = t0.elapsed().as_millis();
             assert!(ms < 3000, "un fotograma tardó {ms} ms en «{what}»");
         }

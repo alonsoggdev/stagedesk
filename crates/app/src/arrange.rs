@@ -7,9 +7,9 @@ use stagedeck_project::clips::{self, Clipboard};
 use stagedeck_project::{ClipDef, Song};
 use std::collections::BTreeSet;
 
-const LANE_H: f32 = 40.0;
+const LANE_H: f32 = 120.0;
 const RULER_H: f32 = 24.0;
-const EDGE: f32 = 6.0;
+const EDGE: f32 = 14.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Snap {
@@ -43,7 +43,7 @@ impl Snap {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum DragKind {
     Move,
     TrimLeft,
@@ -120,26 +120,34 @@ pub fn arrangement(ui: &mut egui::Ui, s: &mut Song, st: &mut ArrState, cx: &ArrC
         .min(100_000.0)
         + 16.0;
     let ppb = st.ppb;
-    let width = (end_beat as f32 * ppb).max(ui.available_width() - 130.0).min(200_000.0);
+    let width = (end_beat as f32 * ppb).max(ui.available_width() - 200.0).min(200_000.0);
     let height = RULER_H + LANE_H * s.tracks.len() as f32;
 
     ui.horizontal_top(|ui| {
         // Nombres de pista (fijos a la izquierda).
         ui.vertical(|ui| {
-            ui.set_width(120.0);
+            ui.set_width(170.0);
             ui.add_space(RULER_H);
-            for (i, t) in s.tracks.iter().enumerate() {
-                let (r, _) = ui.allocate_exact_size(Vec2::new(120.0, LANE_H), Sense::hover());
+            for (i, t) in s.tracks.iter_mut().enumerate() {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(170.0, LANE_H), Sense::hover());
                 let p = ui.painter_at(r);
                 p.rect_filled(r.shrink2(Vec2::new(0.0, 1.0)), 2.0, Color32::from_gray(30));
                 p.rect_filled(Rect::from_min_size(r.min, Vec2::new(4.0, r.height())), 0.0, track_color(i));
                 p.text(
-                    Pos2::new(r.left() + 10.0, r.center().y),
+                    Pos2::new(r.left() + 10.0, r.center().y - 14.0),
                     egui::Align2::LEFT_CENTER,
                     &t.name,
                     egui::FontId::proportional(12.0),
                     if t.muted { Color32::from_gray(110) } else { Color32::from_gray(210) },
                 );
+                let _ = ();
+                let vr = Rect::from_min_size(Pos2::new(r.left() + 10.0, r.center().y + 10.0), Vec2::new(r.width() - 20.0, 22.0));
+                ui.put(vr, |ui: &mut egui::Ui| {
+                    ui.spacing_mut().slider_width = vr.width() - 64.0;
+                    ui.add(egui::Slider::new(&mut t.gain_db, -60.0..=12.0).suffix(" dB").show_value(true).clamping(egui::SliderClamping::Always))
+                        .on_hover_text("Volumen de la pista en esta canción (doble clic: 0 dB)")
+                });
+                let _ = vr;
             }
         });
         egui::ScrollArea::horizontal().id_salt("arr_scroll").show(ui, |ui| {
@@ -364,6 +372,8 @@ fn canvas(
     let mut hit_clip = false;
     let mut new_drag: Option<(usize, usize, DragKind, ClipDef, f32)> = None;
     let pointer = ui.input(|i| i.pointer.interact_pos());
+    let press = ui.input(|i| i.pointer.press_origin());
+    let hit_pos = if resp.drag_started() { press.or(pointer) } else { pointer };
     let shift = ui.input(|i| i.modifiers.shift || i.modifiers.command);
     for (ti, t) in s.tracks.iter().enumerate() {
         let y = rect.top() + RULER_H + ti as f32 * LANE_H;
@@ -399,13 +409,20 @@ fn canvas(
                 Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { Color32::WHITE } else { Color32::from_black_alpha(140) }),
                 egui::StrokeKind::Inside,
             );
-            if let Some(p) = pointer {
-                if r.contains(p) && resp.hovered() {
+            // Asas de recorte visibles en los bordes.
+            let edge = EDGE.min(r.width() / 3.0);
+            if r.width() > 8.0 {
+                let h = Color32::from_white_alpha(if selected { 170 } else { 70 });
+                painter.rect_filled(Rect::from_min_size(r.min, Vec2::new(3.0, r.height())), 2.0, h);
+                painter.rect_filled(Rect::from_min_size(Pos2::new(r.right() - 3.0, r.top()), Vec2::new(3.0, r.height())), 2.0, h);
+            }
+            if let Some(p) = hit_pos {
+                if r.contains(p) && (resp.hovered() || resp.drag_started()) {
                     hit_clip = true;
-                    let kind = if p.x - r.left() < EDGE {
+                    let kind = if p.x - r.left() < edge {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                         DragKind::TrimLeft
-                    } else if r.right() - p.x < EDGE {
+                    } else if r.right() - p.x < edge {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                         DragKind::TrimRight
                     } else {
@@ -436,6 +453,7 @@ fn canvas(
     // Arrastre de un clip (mover o recortar)
     if let Some((ti, ci, kind, orig, x0)) = st.drag.clone() {
         if resp.dragged() {
+            ui.ctx().set_cursor_icon(if kind == DragKind::Move { egui::CursorIcon::Grabbing } else { egui::CursorIcon::ResizeHorizontal });
             if let Some(p) = pointer {
                 let dx = ((p.x - x0) / ppb) as f64;
                 let full_len = full.get(ti).copied().unwrap_or(0.0);

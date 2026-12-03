@@ -779,10 +779,17 @@ impl App {
                     if len <= 0.0 {
                         continue;
                     }
+                    let clips = t.effective_clips(len * s.bpm / 60.0);
                     for (i, slot) in env.iter_mut().enumerate() {
                         let time = i as f64 / loader::ENV_BINS as f64 * total;
-                        // Segundo del audio original que suena en ese instante.
-                        let src_time = if t.follow_tempo { map.beat_at_time(time) * 60.0 / map.bpm0() } else { time };
+                        // Segundo del audio original que suena en ese instante (respetando los clips).
+                        let src_time = if t.follow_tempo {
+                            let beat = map.beat_at_time(time);
+                            let Some(c) = clips.iter().find(|c| beat >= c.pos_beat && beat < c.end()) else { continue };
+                            (c.src_beat + beat - c.pos_beat) * 60.0 / map.bpm0()
+                        } else {
+                            time
+                        };
                         let idx = (src_time / len * loader::ENV_BINS as f64) as usize;
                         if idx < loader::ENV_BINS {
                             *slot = slot.max(w.env[idx]);
@@ -1129,7 +1136,7 @@ impl App {
                     let n = s.sections.len() + 1;
                     s.sections.push(Section {
                         name: format!("Sección {n}"),
-                        beat: (pos_beat * 4.0).round() / 4.0,
+                        beat: (pos_beat / s.beats_per_bar.max(1) as f64).round() * s.beats_per_bar.max(1) as f64,
                         ..Default::default()
                     });
                 }
