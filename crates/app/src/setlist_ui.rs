@@ -89,6 +89,9 @@ impl App {
                         }
                     }
                 });
+                if theme::secondary(ui, "+ Canción guía").on_hover_text("Una canción sin pistas, solo como guía en el concierto: al llegar a ella, espera tu señal").clicked() {
+                    sl.items.push(SetItem::new_guide("Canción guía"));
+                }
             });
             ui.label(
                 RichText::new("El botón de cada fila elige qué pasa al terminar esa canción: esperar tu señal o seguir sola.").weak().small(),
@@ -105,17 +108,28 @@ impl App {
                 ui.end_row();
                 for (i, it) in sl.items.iter_mut().enumerate() {
                     ui.label(format!("{}", i + 1));
-                    let cur_name = songs.iter().find(|(sid, _)| *sid == it.song_id).map(|x| x.1.clone()).unwrap_or("(borrada)".into());
-                    egui::ComboBox::from_id_salt(("song", i)).selected_text(cur_name).width(200.0).show_ui(ui, |ui| {
-                        for (sid, name) in &songs {
-                            ui.selectable_value(&mut it.song_id, *sid, name);
-                        }
-                    });
+                    if let Some(g) = it.guide.as_mut() {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("GUÍA").small().strong().color(theme::VIOLET)).on_hover_text("Canción de guía: sin pistas, solo un aviso en el concierto");
+                            ui.add(egui::TextEdit::singleline(&mut g.name).desired_width(120.0).hint_text("Nombre"));
+                            ui.add(egui::DragValue::new(&mut g.bpm).range(0.0..=300.0).speed(0.5).suffix(" bpm")).on_hover_text("Tempo orientativo (0 = sin indicar)");
+                            ui.add(egui::TextEdit::singleline(&mut g.notes).desired_width(140.0).hint_text("Notas"));
+                        });
+                    } else {
+                        let cur_name = songs.iter().find(|(sid, _)| *sid == it.song_id).map(|x| x.1.clone()).unwrap_or("(borrada)".into());
+                        egui::ComboBox::from_id_salt(("song", i)).selected_text(cur_name).width(200.0).show_ui(ui, |ui| {
+                            for (sid, name) in &songs {
+                                ui.selectable_value(&mut it.song_id, *sid, name);
+                            }
+                        });
+                    }
                     let tip = match it.after_song {
                         AfterSong::Wait => "Al acabar esta canción todo se detiene hasta que des a play o pises el pedal. Pulsa para que siga sola.",
                         AfterSong::Continue => "Al acabar esta canción la siguiente empieza sola. Pulsa para que espere tu señal.",
                     };
-                    if i + 1 < n {
+                    if it.is_guide() && i + 1 < n {
+                        ui.label(RichText::new(format!("{} Espera tu señal", crate::icons::PAUSE)).color(theme::CYAN));
+                    } else if i + 1 < n {
                         let wait = it.after_song == AfterSong::Wait;
                         let (icon, col) = if wait { (format!("{} ", crate::icons::PAUSE), theme::CYAN) } else { (format!("{} ", crate::icons::SKIP_FORWARD), theme::MUTED) };
                         let pill = egui::Button::new(RichText::new(format!("{icon}{}", it.after_song.label())).strong().color(col))

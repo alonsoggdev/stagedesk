@@ -12,7 +12,7 @@ pub mod setlist;
 pub mod tempo;
 pub use clips::ClipDef;
 pub use scene::{Scene, SceneValue};
-pub use setlist::{AfterSong, SetItem, Setlist};
+pub use setlist::{AfterSong, Guide, SetItem, Setlist};
 pub use tempo::{TempoMap, TempoPoint};
 
 pub const FORMAT_VERSION: u32 = 1;

@@ -115,7 +115,8 @@ fn la_interfaz_se_dibuja_en_todas_las_pantallas_sin_bloquearse() {
             let sl = h.app.lib.add_setlist(stagedeck_project::Setlist {
                 name: "Set".into(),
                 items: vec![
-                    stagedeck_project::SetItem { song_id: id, after_song: stagedeck_project::AfterSong::Continue },
+                    stagedeck_project::SetItem { song_id: id, after_song: stagedeck_project::AfterSong::Continue, guide: None },
+                    stagedeck_project::SetItem::new_guide("Bis"),
                     stagedeck_project::SetItem::new(id2),
                 ],
                 ..Default::default()

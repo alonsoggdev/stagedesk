@@ -7,7 +7,7 @@
 
 use super::*;
 use stagedeck_engine::{Item, PosMode, Program};
-use stagedeck_project::{AfterSong, Setlist, TempoMap};
+use stagedeck_project::{Setlist, TempoMap};
 
 /// Una canción lista para sonar.
 #[derive(Clone)]
@@ -69,6 +69,21 @@ impl App {
     /// Prepara el elemento `idx` de la setlist. Devuelve `true` cuando ya está listo.
     pub(crate) fn prepare(&mut self, set: &Setlist, idx: usize, ctx: &egui::Context) -> bool {
         let Some(item) = set.items.get(idx) else { return true };
+        if item.is_guide() {
+            // Una guía son medio segundo de silencio sin salidas: el programa se para ahí.
+            if self.prepared.contains_key(&0) {
+                return true;
+            }
+            let Some(e) = self.engine.as_ref() else { return false };
+            let rate = e.shared.sample_rate;
+            let n = (rate as usize / 2).max(1);
+            let clip = stagedeck_engine::Clip::new(0, Arc::new(vec![0.0f32; n]), 0, 0);
+            let tr = stagedeck_engine::Track::with_clips("guía", rate, 1, vec![clip], &[], 1.0);
+            let es = stagedeck_engine::Song::new(vec![tr], None);
+            let total = es.total_frames();
+            self.prepared.insert(0, Prepared { song: es, total, map: stagedeck_project::Song::default().tempo_map() });
+            return true;
+        }
         let Some(song) = self.lib.song(item.song_id).cloned() else { return true };
         if self.prepared.contains_key(&song.id) {
             return true;
@@ -88,9 +103,6 @@ impl App {
         self.prepared.get(&item.song_id)
     }
 
-    pub(crate) fn song_name(&self, id: u64) -> String {
-        self.lib.song(id).map(|s| s.name.clone()).unwrap_or_else(|| "(canción borrada)".into())
-    }
 
     /// Carga en el motor la ventana que empieza en `want.first`. `true` si ya está hecho.
     fn try_load_window(&mut self, live: &mut Live, set: &Setlist, want: &Want, ctx: &egui::Context) -> bool {
@@ -113,7 +125,7 @@ impl App {
         let mut items = vec![Item { song: a.song.clone(), start: 0, env: Arc::new(vec![]) }];
         let mut starts = vec![0u64];
         let mut totals = vec![a.total];
-        let mut names = vec![self.song_name(set.items[want.first].song_id)];
+        let mut names = vec![set.items[want.first].title(&self.lib)];
         let mut stops = vec![];
         let mut used: Vec<usize> = a.song.tracks.iter().flat_map(|t| t.out_channels()).collect();
         if has_b {
@@ -123,8 +135,8 @@ impl App {
                 items.push(Item { song: b.song.clone(), start: a.total, env: Arc::new(vec![]) });
                 starts.push(a.total);
                 totals.push(b.total);
-                names.push(self.song_name(set.items[want.first + 1].song_id));
-                if set.items[want.first].after_song == AfterSong::Wait {
+                names.push(set.items[want.first + 1].title(&self.lib));
+                if set.items[want.first].waits() {
                     stops.push(a.total);
                 }
                 used.extend(b.song.tracks.iter().flat_map(|t| t.out_channels()));
@@ -213,11 +225,11 @@ impl App {
             let cur = live.win_first + self.live_slot(&live, &set);
             if live.last_scene_cur != Some(cur) {
                 if let Some(it) = set.items.get(cur) {
-                    let song = self.lib.song(it.song_id);
+                    let song = if it.is_guide() { None } else { self.lib.song(it.song_id) };
                     let has_scene = song.map(|s| s.scene.is_some() && s.scene_auto).unwrap_or(false);
                     if !has_scene {
                         live.last_scene_cur = Some(cur);
-                        live.scene_msg = "Sin escena de mesa en esta canción".into();
+                        live.scene_msg = if it.is_guide() { String::new() } else { "Sin escena de mesa en esta canción".into() };
                     } else {
                         match self.send_scene(it.song_id) {
                             Ok(n) => {
@@ -257,7 +269,7 @@ impl App {
         // Parado justo donde acaba una canción que espera la señal: aún se considera esa canción.
         if idx == 1 && !self.is_playing() && pos == live.starts[1] {
             if let Some(it) = set.items.get(live.win_first) {
-                if it.after_song == AfterSong::Wait {
+                if it.waits() {
                     idx = 0;
                 }
             }

@@ -118,7 +118,7 @@ impl App {
         let Some(set) = self.lib.setlist(live.set_id) else { return Value::Null };
         let slot = self.live_slot(live, set);
         let cur = live.win_first + slot;
-        let name = |i: usize| set.items.get(i).map(|it| self.song_name(it.song_id));
+        let name = |i: usize| set.items.get(i).map(|it| it.title(&self.lib));
         json!({
             "setlist_id": set.id,
             "setlist": set.name,

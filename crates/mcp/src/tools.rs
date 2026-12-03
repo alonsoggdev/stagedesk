@@ -83,7 +83,7 @@ tracks[{name, path (WAV), out (salida base 1), out_count (1 mono / 2 estéreo), 
 clips[{src_beat, len_beats, pos_beat}] (vacío = archivo entero)}], \
 sections[{name, beat}], \
 tempo[{beat, bpm, ramp (bool: true = cambio gradual desde el punto anterior hasta este)}] (cambios respecto a bpm).";
-    let setlist_doc = "Campos de la setlist: name, items[{song_id, after_song}]. after_song se elige por canción y dice qué pasa al terminarla: \"Wait\" (por defecto: todo se detiene hasta que se da a play o se pulsa el pedal) o \"Continue\" (la siguiente empieza sola, sin hueco).";
+    let setlist_doc = "Campos de la setlist: name, items[{song_id, after_song}] o, para una canción de guía sin pistas, {guide:{name,bpm,notes}} (las guías siempre esperan la señal). after_song se elige por canción y dice qué pasa al terminarla: \"Wait\" (por defecto: todo se detiene hasta que se da a play o se pulsa el pedal) o \"Continue\" (la siguiente empieza sola, sin hueco).";
 
     let t = |name: &'static str, d: &str, schema: Value, ro: bool, destructive: bool| Tool { name, description: d.to_string(), schema, read_only: ro, destructive };
     let id = |d: &str| schema(vec![("id", int(d))], &["id"]);

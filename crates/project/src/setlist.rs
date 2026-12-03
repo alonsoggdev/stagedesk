@@ -43,6 +43,8 @@ struct RawItem {
     after_song: Option<AfterSong>,
     #[serde(default)]
     transition: Option<serde_json::Value>,
+    #[serde(default)]
+    guide: Option<Guide>,
 }
 
 impl From<RawItem> for SetItem {
@@ -54,8 +56,18 @@ impl From<RawItem> for SetItem {
                 Some(_) => AfterSong::Continue,
             }
         });
-        SetItem { song_id: r.song_id, after_song }
+        SetItem { song_id: r.song_id, after_song, guide: r.guide }
     }
+}
+
+/// Una canción «de guía»: solo un título en la setlist (sin pistas), para saber qué toca después.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Guide {
+    pub name: String,
+    /// Tempo orientativo; 0 = sin indicar.
+    pub bpm: f64,
+    pub notes: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -64,11 +76,34 @@ pub struct SetItem {
     pub song_id: u64,
     /// Qué hace la reproducción al terminar esta canción.
     pub after_song: AfterSong,
+    /// Si es una canción de guía, sus datos (y `song_id` no se usa).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<Guide>,
 }
 
 impl SetItem {
     pub fn new(song_id: u64) -> Self {
-        Self { song_id, after_song: AfterSong::Wait }
+        Self { song_id, after_song: AfterSong::Wait, guide: None }
+    }
+
+    pub fn new_guide(name: &str) -> Self {
+        Self { song_id: 0, after_song: AfterSong::Wait, guide: Some(Guide { name: name.into(), ..Default::default() }) }
+    }
+
+    pub fn is_guide(&self) -> bool {
+        self.guide.is_some()
+    }
+
+    /// Al terminar, ¿se detiene a esperar la señal? Una guía siempre espera.
+    pub fn waits(&self) -> bool {
+        self.is_guide() || self.after_song == AfterSong::Wait
+    }
+
+    pub fn title(&self, lib: &crate::Library) -> String {
+        match &self.guide {
+            Some(g) => g.name.clone(),
+            None => lib.song(self.song_id).map(|s| s.name.clone()).unwrap_or_else(|| "(borrada)".into()),
+        }
     }
 }
 
@@ -111,7 +146,7 @@ mod tests {
         let b = lib.add_song(Song::default());
         lib.add_setlist(Setlist {
             name: "Concierto".into(),
-            items: vec![SetItem { song_id: a, after_song: AfterSong::Continue }, SetItem { song_id: b, after_song: AfterSong::Wait }],
+            items: vec![SetItem { song_id: a, after_song: AfterSong::Continue, guide: None }, SetItem { song_id: b, after_song: AfterSong::Wait, guide: None }],
             ..Default::default()
         });
         let f = dir.join("l.json");
@@ -149,5 +184,21 @@ mod tests {
         assert_eq!(AfterSong::Wait.label(), "Esperar mi señal");
         assert!(AfterSong::Continue.describe().contains("seguirá sola"));
         assert_eq!(AfterSong::Wait.toggled(), AfterSong::Continue);
+    }
+}
+
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+
+    #[test]
+    fn la_guia_se_guarda_y_se_lee_y_siempre_espera() {
+        let mut it = SetItem::new_guide("Bis");
+        it.after_song = AfterSong::Continue;
+        assert!(it.waits());
+        let back: SetItem = serde_json::from_str(&serde_json::to_string(&it).unwrap()).unwrap();
+        assert_eq!(back.guide.as_ref().unwrap().name, "Bis");
+        let old: SetItem = serde_json::from_str(r#"{"song_id":3,"after_song":"Continue"}"#).unwrap();
+        assert!(!old.is_guide() && !old.waits());
     }
 }

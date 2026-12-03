@@ -44,7 +44,7 @@ pub fn patch_setlist(sl: &Setlist, patch: &Value, lib: &Library) -> Result<Setli
     let mut n: Setlist = patched(sl, patch)?;
     n.id = sl.id;
     for it in &n.items {
-        if lib.song(it.song_id).is_none() {
+        if !it.is_guide() && lib.song(it.song_id).is_none() {
             return Err(format!("La canción {} no existe", it.song_id));
         }
     }
@@ -110,7 +110,8 @@ pub fn setlist_summary(sl: &Setlist, lib: &Library) -> Value {
         "name": sl.name,
         "songs": sl.items.iter().map(|i| json!({
             "song_id": i.song_id,
-            "name": lib.song(i.song_id).map(|s| s.name.clone()).unwrap_or_else(|| "(borrada)".into()),
+            "name": i.title(lib),
+            "guide": i.is_guide(),
             "after_song": i.after_song.label(),
         })).collect::<Vec<_>>(),
     })

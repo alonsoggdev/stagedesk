@@ -53,7 +53,16 @@ impl App {
             ui.add_space(8.0);
             ui.label(RichText::new(format!("Canción {} de {}", cur + 1, set.items.len())).monospace().size(13.0).color(theme::MUTED));
             ui.label(theme::display_text(if cur_name.is_empty() { "…" } else { &cur_name }, 72.0).color(theme::TEXT));
-            if let Some(song) = set.items.get(cur).and_then(|i| self.lib.song(i.song_id)) {
+            if let Some(g) = set.items.get(cur).and_then(|i| i.guide.as_ref()) {
+                let mut t = String::from("Canción de guía");
+                if g.bpm > 0.0 {
+                    t.push_str(&format!("   {:.0} bpm", g.bpm));
+                }
+                ui.label(RichText::new(t).monospace().size(24.0).color(theme::MUTED));
+                if !g.notes.is_empty() {
+                    ui.label(RichText::new(&g.notes).size(20.0).color(theme::CYAN));
+                }
+            } else if let Some(song) = set.items.get(cur).and_then(|i| self.lib.song(i.song_id)) {
                 ui.label(
                     RichText::new(format!("{}    {} / {}", tempo_ui::bpm_range(song), fmt_time(elapsed), fmt_time(dur)))
                         .monospace()
@@ -92,12 +101,13 @@ impl App {
                 ui.label(RichText::new(format!("🎚 {scene_msg}")).weak().size(13.0));
             }
             if let Some(next) = set.items.get(cur + 1) {
-                let nname = self.lib.song(next.song_id).map(|s| s.name.clone()).unwrap_or_default();
+                let nname = next.title(&self.lib);
                 theme::card(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Siguiente").color(theme::MUTED));
                         ui.label(RichText::new(nname).strong().size(18.0));
-                        ui.label(RichText::new(set.items[cur].after_song.describe()).size(13.0).color(theme::CYAN));
+                        let d = if set.items[cur].is_guide() { "Al terminar esta, esperará tu señal" } else { set.items[cur].after_song.describe() };
+                        ui.label(RichText::new(d).size(13.0).color(theme::CYAN));
                     });
                 });
             } else {
@@ -167,8 +177,9 @@ impl App {
         ui.separator();
         egui::ScrollArea::vertical().max_height(ui.available_height() - 80.0).show(ui, |ui| {
             for (i, it) in set.items.iter().enumerate() {
-                let name = self.lib.song(it.song_id).map(|s| s.name.clone()).unwrap_or_else(|| "(borrada)".into());
-                let meta = match (i + 1 < set.items.len(), it.after_song) {
+                let name = if it.is_guide() { format!("{} (guía)", it.title(&self.lib)) } else { it.title(&self.lib) };
+                let after = if it.waits() { stagedeck_project::AfterSong::Wait } else { stagedeck_project::AfterSong::Continue };
+                let meta = match (i + 1 < set.items.len(), after) {
                     (false, _) => "última canción".to_string(),
                     (true, stagedeck_project::AfterSong::Wait) => format!("{} al terminar, espera tu señal", crate::icons::PAUSE),
                     (true, _) => format!("{} al terminar, sigue sola", crate::icons::SKIP_FORWARD),
