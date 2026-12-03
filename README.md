@@ -8,7 +8,7 @@ principal: macOS (Apple Silicon). Windows es secundario.
 ## Estado
 
 Las diez fases del plan están implementadas y compilan en macOS (Apple Silicon) y Windows
-mediante GitHub Actions. **Todo se ha probado automáticamente en Windows** (tests de la lógica,
+(las builds de publicación se hacen en local, ver «Publicar una versión»). **Todo se ha probado automáticamente en Windows** (tests de la lógica,
 del motor de audio y de la comunicación con una mesa simulada). **Lo que todavía no se ha visto
 funcionar** es la interfaz en pantalla y el trato con la XR18 real: eso es lo que toca probar.
 Mira «Cosas por verificar» al final.
@@ -26,8 +26,7 @@ crates/updater    búsqueda, descarga verificada e instalación de actualizacion
 
 ## Instalar en el Mac sin instalar nada de desarrollo
 
-1. En GitHub: pestaña **Actions**, última ejecución de `build` de la rama, sección **Artifacts**,
-   descarga `stagedeck-macos-arm64`.
+1. En GitHub: pestaña **Releases**, última versión, descarga `StageDeck-macos-arm64.dmg` (o el `.zip`).
 2. Descomprime. Dentro hay `StageDeck.app` (y un `.dmg` con lo mismo) y `stagedeck-audiotest`.
    Si es el `.tar.gz`:
    ```sh
@@ -198,3 +197,15 @@ Esto es lo que no he podido comprobar sin tus aparatos, para que sepas dónde mi
 ## Tipografías
 
 La interfaz incluye Inter, Space Grotesk y JetBrains Mono (licencia SIL OFL; ver `crates/app/assets/fonts`).
+
+
+## Publicar una versión
+
+Se compila en el propio Mac, sin depender de GitHub Actions:
+
+1. Sube la versión en `Cargo.toml` y haz commit.
+2. `scripts/release-mac.sh` (tests, build, `.dmg`/`.zip`, huellas, tag y Release con `gh`).
+   Con `--solo-compilar` solo compila y deja los paquetes en `dist/`.
+
+Requisitos: Rust, `gh` (`brew install gh && gh auth login`) y las herramientas de línea de comandos de Xcode.
+Solo se publica el paquete de macOS.
