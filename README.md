@@ -176,9 +176,9 @@ cargo build --release
 Esto es lo que no he podido comprobar sin tus aparatos, para que sepas dónde mirar primero:
 
 - **La interfaz en pantalla**: no la he visto funcionando. Es probable que haya detalles de aspecto o de uso.
-- **Medidores de la XR18**: se piden los bloques `/meters/0`, `/meters/1` y `/meters/2` y se usan los 16
-  primeros valores de `/meters/0` como canales 1-16. Si no se mueven o no coinciden, dímelo (en el panel
-  de la mesa se ve cuántos paquetes llegan).
+- **Medidores de la XR18**: se piden los bloques `/meters/0`, `/meters/1` y `/meters/2` y se usa `/meters/1`
+  (40 valores: 16 canales, aux L/R, 4 retornos de efecto L/R, 6 buses, 4 envíos de efecto, principal L/R y
+  monitor L/R). Si no se mueven o no coinciden, dímelo (en el panel de la mesa se ve cuántos paquetes llegan).
 - **Ecualizador**: asumo que el mando Q va de 10 (valor 0) a 0,3 (valor 1). Si al mover Q ves que va al
   revés que en X AIR Edit, se corrige en una línea.
 - **Efectos**: los nombres de los tipos de efecto salen de la documentación de memoria; el número que se

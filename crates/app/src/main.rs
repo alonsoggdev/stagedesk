@@ -165,6 +165,8 @@ struct App {
     xair: Option<stagedeck_xair::Mixer>,
     mix_sel: Option<(StripKind, usize)>,
     mix_view: mixer_ui::MixView,
+    /// Envío que muestran los faders de la mesa (1-6 buses, 7-10 efectos); `None` = principal.
+    mix_sends: Option<usize>,
     strip_tab: strip_ui::StripTab,
     fx_slot: usize,
     midi: Option<MidiHub>,
@@ -272,6 +274,7 @@ impl App {
             close_ok: false,
             xair: None,
             mix_sel: None,
+            mix_sends: None,
             mix_view: mixer_ui::MixView::Channels,
             strip_tab: strip_ui::StripTab::Dyn,
             fx_slot: 1,

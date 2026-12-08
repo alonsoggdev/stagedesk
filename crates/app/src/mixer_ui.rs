@@ -137,15 +137,31 @@ impl App {
         m.with_state(|st| {
             let f = |a: &str| st.params.get(a).and_then(|v| v.as_f32());
             let i = |a: &str| st.params.get(a).and_then(|v| v.as_i32());
-            let ch_meters = st.meters.get(&0);
+            // En la XR18, /meters/1 trae 40 valores: 16 canales, aux L/R, 4 retornos de efecto L/R,
+            // 6 buses, 4 envíos de efecto, principal L/R y monitor L/R.
+            let m1 = st.meters.get(&1);
+            let at = |i: usize| m1.and_then(|v| v.get(i).copied());
+            let pair = |i: usize| match (at(i), at(i + 1)) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            let sends = self.mix_sends;
             xp::all_strips()
                 .into_iter()
                 .map(|(kind, n)| {
                     let b = xp::base(kind, n);
-                    let meter_db = if kind == StripKind::Channel {
-                        ch_meters.filter(|v| v.len() >= xp::NUM_CH).map(|v| v[n - 1])
-                    } else {
-                        None
+                    let meter_db = match kind {
+                        StripKind::Channel => at(n - 1),
+                        StripKind::AuxReturn => pair(16),
+                        StripKind::FxReturn => pair(18 + 2 * (n - 1)),
+                        StripKind::Bus => at(26 + n - 1),
+                        StripKind::FxSend => at(32 + n - 1),
+                        StripKind::Main => pair(36),
+                    };
+                    // Con un envío elegido, el fader de cada tira es su envío a ese bus o efecto.
+                    let fader = match sends {
+                        Some(sn) if xp::send_count(kind) >= sn => f(&format!("{b}/mix/{sn:02}/level")),
+                        _ => f(&format!("{b}/mix/fader")),
                     };
                     StripView {
                         kind,
@@ -154,7 +170,7 @@ impl App {
                         name: st.params.get(&format!("{b}/config/name")).and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
                         color: i(&format!("{b}/config/color")).unwrap_or(0),
                         on: i(&format!("{b}/mix/on")).unwrap_or(1) != 0,
-                        fader: f(&format!("{b}/mix/fader")).unwrap_or(0.0),
+                        fader: fader.unwrap_or(0.0),
                         pan: if kind == StripKind::Main { None } else { f(&format!("{b}/mix/pan")) },
                         meter_db,
                     }
@@ -234,9 +250,41 @@ impl App {
         });
         ui.add_space(4.0);
 
+        // --- Faders de: principal o un envío (bus / efecto)
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("FADERS DE").small().strong().color(theme::MUTED));
+            theme::segmented(ui, |ui| {
+                if theme::segment(ui, self.mix_sends.is_none(), "Principal L/R", theme::CYAN, theme::ON_CYAN, "Los faders mueven el volumen de cada tira a la salida principal") {
+                    self.mix_sends = None;
+                }
+                for sn in 1..=(xp::NUM_BUS + xp::NUM_FX) {
+                    let (txt, tip) = if sn <= xp::NUM_BUS {
+                        (format!("Bus {sn}"), format!("Los faders mueven el envío de cada canal al bus {sn} (mezcla de monitor)"))
+                    } else {
+                        (format!("FX {}", sn - xp::NUM_BUS), format!("Los faders mueven el envío de cada canal al efecto {}", sn - xp::NUM_BUS))
+                    };
+                    if theme::segment(ui, self.mix_sends == Some(sn), &txt, theme::VIOLET, theme::ON_CYAN, &tip) {
+                        self.mix_sends = Some(sn);
+                    }
+                }
+            });
+            if let Some(sn) = self.mix_sends {
+                let t = if sn <= xp::NUM_BUS { format!("Bus {sn}") } else { format!("FX {}", sn - xp::NUM_BUS) };
+                ui.label(RichText::new(format!("Editando los envíos a {t}: cada fader es lo que manda ese canal")).small().color(theme::VIOLET));
+            }
+        });
+        ui.add_space(4.0);
+
         // --- Tiras
         let view = self.mix_view;
-        let views: Vec<StripView> = all_views.into_iter().filter(|s| view.shows(s.kind)).collect();
+        let sends = self.mix_sends;
+        let views: Vec<StripView> = all_views
+            .into_iter()
+            .filter(|s| match sends {
+                Some(sn) => xp::send_count(s.kind) >= sn,
+                None => view.shows(s.kind),
+            })
+            .collect();
         let mut select: Option<(StripKind, usize)> = None;
         let mut sets: Vec<(String, f32)> = Vec::new();
         let mut mutes: Vec<(String, bool)> = Vec::new();
@@ -307,11 +355,15 @@ impl App {
                                 let mut fv = v.fader;
                                 ui.spacing_mut().slider_width = FADER_H;
                                 let r = ui.add(egui::Slider::new(&mut fv, 0.0..=1.0).vertical().show_value(false));
+                                let fa = match sends {
+                                    Some(sn) => format!("{b}/mix/{sn:02}/level"),
+                                    None => format!("{b}/mix/fader"),
+                                };
                                 if r.changed() {
-                                    sets.push((format!("{b}/mix/fader"), fv));
+                                    sets.push((fa.clone(), fv));
                                 }
                                 if r.double_clicked() {
-                                    sets.push((format!("{b}/mix/fader"), 0.75));
+                                    sets.push((fa, 0.75));
                                 }
                             });
                             let db = xp::fader_to_db(v.fader);
