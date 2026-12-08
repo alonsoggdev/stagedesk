@@ -74,7 +74,7 @@ impl App {
         self.last_engine_try = Instant::now();
         // Dónde estábamos, antes de soltar el dispositivo.
         let live_cur = match (&self.live, self.mode) {
-            (Some(l), Mode::Live) => self.lib.setlist(l.set_id).map(|set| l.win_first + self.live_slot(l, set)),
+            (Some(l), _) => self.lib.setlist(l.set_id).map(|set| l.win_first + self.live_slot(l, set)),
             _ => None,
         };
         self.open_engine();
@@ -95,7 +95,7 @@ impl App {
     /// Pregunta antes de cerrar la ventana si se está tocando en directo.
     pub(crate) fn guard_close(&mut self, ctx: &egui::Context) {
         let wants_close = ctx.input(|i| i.viewport().close_requested());
-        let playing_live = self.mode == Mode::Live && self.is_playing();
+        let playing_live = self.in_live() && self.is_playing();
         if wants_close && playing_live && !self.close_ok {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_close = true;

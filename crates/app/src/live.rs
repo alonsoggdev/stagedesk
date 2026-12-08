@@ -187,6 +187,11 @@ impl App {
         });
     }
 
+    /// ¿Hay un directo en marcha? Sigue activo aunque se esté en la vista de la mesa.
+    pub(crate) fn in_live(&self) -> bool {
+        self.live.is_some()
+    }
+
     pub(crate) fn exit_live(&mut self) {
         if let Some(e) = &self.engine {
             e.shared.playing.store(false, Relaxed);

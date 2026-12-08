@@ -272,4 +272,79 @@ impl App {
             e.shared.seek.store(f as i64, Relaxed);
         }
     }
+
+    /// Barra inferior con el resumen del directo, para cuando se está en otra vista (la mesa).
+    pub(crate) fn live_mini_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(live) = self.live.as_ref() else { return };
+        let Some(set) = self.lib.setlist(live.set_id).cloned() else { return };
+        let slot = self.live_slot(live, &set);
+        let cur = live.win_first + slot;
+        let waiting = self.live_waiting(live, &set);
+        let rate = self.engine.as_ref().map(|e| e.shared.sample_rate as f64).unwrap_or(48_000.0);
+        let pos = self.engine.as_ref().map(|e| e.shared.pos.load(Relaxed)).unwrap_or(0);
+        let start = live.starts.get(slot).copied().unwrap_or(0);
+        let total = live.totals.get(slot).copied().unwrap_or(0);
+        let elapsed = pos.saturating_sub(start) as f64 / rate;
+        let dur = total as f64 / rate;
+        let name = live.names.get(slot).cloned().unwrap_or_default();
+        let next = set.items.get(cur + 1).map(|i| i.title(&self.lib));
+        let playing = self.is_playing();
+        let (mut act_prev, mut act_play, mut act_next, mut act_back) = (false, false, false, false);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            egui::Frame::new()
+                .fill(theme::DANGER)
+                .corner_radius(egui::CornerRadius::same(99))
+                .inner_margin(egui::Margin::symmetric(10, 3))
+                .show(ui, |ui| ui.label(RichText::new("DIRECTO").strong().size(11.0).color(Color32::WHITE)));
+            ui.vertical(|ui| {
+                ui.label(theme::display_text(if name.is_empty() { "…" } else { &name }, 18.0).color(theme::TEXT));
+                let sub = match &next {
+                    Some(n) => format!("Canción {} de {} · Siguiente: {n}", cur + 1, set.items.len()),
+                    None => format!("Canción {} de {} · Última canción", cur + 1, set.items.len()),
+                };
+                ui.label(RichText::new(sub).size(12.0).color(theme::MUTED));
+            });
+            ui.add_space(12.0);
+            let r10 = egui::CornerRadius::same(10);
+            if ui.add_sized([40.0, 40.0], egui::Button::new(RichText::new(crate::icons::SKIP_BACK).size(16.0)).corner_radius(r10)).on_hover_text("Anterior (P)").clicked() {
+                act_prev = true;
+            }
+            let (pf, pc) = if playing { (theme::ELEVATED, theme::TEXT) } else { (theme::AMBER, theme::ON_AMBER) };
+            let icon = if playing { crate::icons::PAUSE } else { crate::icons::PLAY };
+            if ui.add_sized([48.0, 40.0], egui::Button::new(RichText::new(icon).size(18.0).color(pc)).fill(pf).stroke(Stroke::new(1.0, theme::AMBER)).corner_radius(r10)).on_hover_text("Play / pausa (Espacio)").clicked() {
+                act_play = true;
+            }
+            if ui.add_sized([40.0, 40.0], egui::Button::new(RichText::new(crate::icons::SKIP_FORWARD).size(16.0)).corner_radius(r10)).on_hover_text("Siguiente (N)").clicked() {
+                act_next = true;
+            }
+            ui.add_space(8.0);
+            ui.label(RichText::new(fmt_time(elapsed)).monospace().size(14.0));
+            let frac = if dur > 0.0 { (elapsed / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
+            let w = (ui.available_width() - 260.0).max(80.0);
+            ui.add(egui::ProgressBar::new(frac).desired_width(w).desired_height(8.0).fill(theme::AMBER));
+            ui.label(RichText::new(format!("-{}", fmt_time((dur - elapsed).max(0.0)))).monospace().size(14.0).color(theme::MUTED));
+            if waiting {
+                ui.label(RichText::new("A LA ESPERA").strong().color(theme::AMBER));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::secondary(ui, "Volver al directo").clicked() {
+                    act_back = true;
+                }
+            });
+        });
+        ui.add_space(6.0);
+        if act_play {
+            self.live_play_pause();
+        }
+        if act_next {
+            self.live_next();
+        }
+        if act_prev {
+            self.live_prev();
+        }
+        if act_back {
+            self.mode = Mode::Live;
+        }
+    }
 }

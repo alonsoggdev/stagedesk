@@ -852,19 +852,20 @@ impl App {
                 go_live = theme::segment(ui, mode == Mode::Live, "● Directo", theme::DANGER, Color32::WHITE, "Tocar una setlist");
             });
             if go_edit && mode != Mode::Edit {
-                if mode == Mode::Live {
+                if self.live.is_some() {
                     self.exit_live();
                 }
                 self.mode = Mode::Edit;
                 self.need_sync = Some(true);
             }
             if go_mix && mode != Mode::Mixer {
-                if mode == Mode::Live {
-                    self.exit_live();
-                }
+                // El directo sigue sonando mientras se maneja la mesa.
                 self.mode = Mode::Mixer;
             }
-            if go_live && mode != Mode::Live {
+            if go_live && mode != Mode::Live && self.live.is_some() {
+                // Volver al directo que sigue en marcha, tal cual estaba.
+                self.mode = Mode::Live;
+            } else if go_live && mode != Mode::Live {
                 match self.selected_set.or(self.lib.setlists.first().map(|s| s.id)) {
                     Some(id) if self.lib.setlist(id).map(|s| !s.items.is_empty()).unwrap_or(false) => {
                         self.enter_live(id, 0, false, None)
@@ -1022,6 +1023,7 @@ impl App {
         let mut scene_notice: Option<String> = None;
         let mut arr = std::mem::take(&mut self.arr);
         let mut arr_out = arrange::ArrOut::default();
+        let meters = self.meters.clone();
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -1124,6 +1126,15 @@ impl App {
             }
             if s.tracks.is_empty() {
                 ui.label(RichText::new("Esta canción no tiene pistas todavía.").weak());
+            }
+
+            if !s.tracks.is_empty() {
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    theme::caps(ui, "Mezcla de pistas");
+                    ui.label(RichText::new("volumen de cada pista en esta canción · doble clic: 0 dB").size(12.0).color(theme::MUTED));
+                });
+                track_faders(ui, &mut s, &meters);
             }
 
             ui.add_space(12.0);
@@ -1575,7 +1586,7 @@ impl App {
         if self.mode == Mode::Edit && self.last_change.elapsed() >= Duration::from_millis(350) {
             self.sync_engine(ctx);
         }
-        if self.mode == Mode::Live {
+        if self.in_live() {
             self.live_tick(ctx);
         }
         if self.last_gc.elapsed() >= Duration::from_secs(5) {
@@ -1587,7 +1598,7 @@ impl App {
 
         if let Some(e) = &self.engine {
             e.shared.looping.store(self.looping, Relaxed);
-            let click_on = if self.mode == Mode::Live {
+            let click_on = if self.in_live() {
                 self.live_click_on
             } else {
                 self.selected.and_then(|id| self.lib.song(id)).map(|s| s.click_on).unwrap_or(true)
@@ -1612,7 +1623,7 @@ impl App {
             self.add_files(dropped);
         }
 
-        if self.mode == Mode::Live {
+        if self.in_live() {
             if !ctx.egui_wants_keyboard_input() {
                 let (space, n, p, home, c) = ctx.input(|i| {
                     (
@@ -1690,6 +1701,9 @@ impl App {
         }
 
         if self.mode == Mode::Mixer {
+            if self.live.is_some() {
+                egui::Panel::bottom("live_bar").show(ui, |ui| self.live_mini_bar(ui));
+            }
             egui::CentralPanel::default().show(ui, |ui| self.mixer_screen(ui));
             self.audio_window(&ctx);
             self.midi_window(&ctx);
@@ -1753,3 +1767,51 @@ impl eframe::App for App {
 
 #[cfg(test)]
 mod uitest;
+
+/// Faders verticales independientes, uno por pista, con su medidor (la salida de la pista) y su mute.
+fn track_faders(ui: &mut egui::Ui, s: &mut Song, meters: &[f32]) {
+    const H: f32 = 170.0;
+    theme::card(ui, |ui| {
+        egui::ScrollArea::horizontal().id_salt("track_faders").show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                for (i, t) in s.tracks.iter_mut().enumerate() {
+                    egui::Frame::new()
+                        .fill(theme::ELEVATED)
+                        .stroke(Stroke::new(1.0, theme::LINE))
+                        .corner_radius(egui::CornerRadius::same(theme::R_FIELD))
+                        .inner_margin(egui::Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.set_width(70.0);
+                            ui.vertical_centered(|ui| {
+                                let name = if t.name.is_empty() { format!("Pista {}", i + 1) } else { t.name.clone() };
+                                ui.add(egui::Label::new(RichText::new(name).size(12.0).strong()).truncate());
+                                ui.label(RichText::new(format!("sal. {}", if t.out_count >= 2 { format!("{}-{}", t.out, t.out + 1) } else { t.out.to_string() })).size(10.0).color(theme::MUTED));
+                                let mb = egui::Button::new(RichText::new("M").size(11.0).strong().color(if t.muted { Color32::BLACK } else { theme::MUTED }))
+                                    .fill(if t.muted { theme::DANGER } else { theme::LINE })
+                                    .min_size(egui::vec2(52.0, 20.0));
+                                if ui.add(mb).on_hover_text("Silenciar pista").clicked() {
+                                    t.muted = !t.muted;
+                                }
+                                ui.horizontal(|ui| {
+                                    let (mr, _) = ui.allocate_exact_size(egui::vec2(8.0, H), Sense::hover());
+                                    let p = ui.painter_at(mr);
+                                    p.rect_filled(mr, 3.0, theme::BG);
+                                    let db = meters.get(t.out.saturating_sub(1)).copied().unwrap_or(-90.0);
+                                    let frac = if t.muted { 0.0 } else { ((db + 60.0) / 60.0).clamp(0.0, 1.0) };
+                                    let col = if db > -3.0 { theme::DANGER } else if db > -12.0 { theme::AMBER } else { theme::OK };
+                                    p.rect_filled(egui::Rect::from_min_max(egui::pos2(mr.left(), mr.bottom() - mr.height() * frac), mr.right_bottom()), 1.0, col);
+                                    ui.spacing_mut().slider_width = H;
+                                    let r = ui.add(egui::Slider::new(&mut t.gain_db, -60.0..=12.0).vertical().show_value(false).clamping(egui::SliderClamping::Always));
+                                    if r.double_clicked() {
+                                        t.gain_db = 0.0;
+                                    }
+                                });
+                                let txt = if t.gain_db <= -59.9 { "-∞".to_string() } else { format!("{:+.1} dB", t.gain_db) };
+                                ui.label(RichText::new(txt).monospace().size(11.0));
+                            });
+                        });
+                }
+            });
+        });
+    });
+}

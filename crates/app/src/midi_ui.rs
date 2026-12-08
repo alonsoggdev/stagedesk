@@ -53,13 +53,13 @@ impl App {
         for a in actions {
             self.apply_action(a);
         }
-        if let (Some(n), Mode::Live) = (program, self.mode) {
+        if let (Some(n), true) = (program, self.in_live()) {
             self.live_goto(n as usize, false);
         }
     }
 
     pub(crate) fn apply_action(&mut self, a: Action) {
-        if self.mode == Mode::Live {
+        if self.in_live() {
             match a {
                 Action::PlayPause => self.live_play_pause(),
                 Action::Next => self.live_next(),

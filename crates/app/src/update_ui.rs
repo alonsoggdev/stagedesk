@@ -170,7 +170,7 @@ impl App {
 
     /// ¿Se puede reiniciar ahora para instalar? (no en medio de un directo).
     pub(crate) fn upd_can_apply(&self) -> Result<(), String> {
-        if self.mode == Mode::Live {
+        if self.in_live() {
             return Err("Estás en directo: sal del directo antes de reiniciar para actualizar.".into());
         }
         if let upd::InstallKind::Unsupported(why) = &self.upd.install {
@@ -230,7 +230,7 @@ impl App {
             None => self.upd.started.elapsed() > Duration::from_secs(15),
             Some(t) => t.elapsed() > CHECK_EVERY,
         };
-        if due && self.upd.settings.auto_check && !self.upd.settings.token.is_empty() && !self.upd.busy() && self.mode != Mode::Live {
+        if due && self.upd.settings.auto_check && !self.upd.settings.token.is_empty() && !self.upd.busy() && !self.in_live() {
             if !matches!(self.upd.status, UpStatus::Available(_) | UpStatus::Ready { .. }) {
                 self.upd_start_check(ctx);
             } else {

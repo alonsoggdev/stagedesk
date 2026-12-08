@@ -181,16 +181,14 @@ impl App {
             "set_mode" => {
                 match p_str(p, "mode")? {
                     "edit" => {
-                        if self.mode == Mode::Live {
+                        if self.in_live() {
                             self.exit_live();
                         }
                         self.mode = Mode::Edit;
                         self.need_sync = Some(true);
                     }
                     "mixer" => {
-                        if self.mode == Mode::Live {
-                            self.exit_live();
-                        }
+                        // El directo sigue sonando: la mesa se maneja sin pararlo.
                         self.mode = Mode::Mixer;
                     }
                     "live" => return Err("Para entrar en directo usa live_start con una setlist".into()),
@@ -225,7 +223,7 @@ impl App {
                 Ok(json!({"started": true}))
             }
             "update_apply" => {
-                if self.mode == Mode::Live {
+                if self.in_live() {
                     return Err("Se está en directo: no se reinicia para actualizar".into());
                 }
                 self.upd_apply()?;
@@ -270,7 +268,7 @@ impl App {
                 if self.lib.song(id).is_none() {
                     return Err("No existe esa canción".into());
                 }
-                if self.mode == Mode::Live {
+                if self.in_live() {
                     return Err("No se pueden borrar canciones mientras se toca en directo".into());
                 }
                 self.lib.remove_song(id);
@@ -379,7 +377,7 @@ impl App {
 
             // ------------------------------------------------------------ reproducción (edición)
             "transport" => {
-                if self.mode == Mode::Live {
+                if self.in_live() {
                     return Err("Se está en directo: usa live_control".into());
                 }
                 match p_str(p, "action")? {
@@ -423,7 +421,7 @@ impl App {
                 Ok(self.status_json())
             }
             "live_control" => {
-                if self.mode != Mode::Live {
+                if !self.in_live() {
                     return Err("No se está en directo (usa live_start)".into());
                 }
                 match p_str(p, "action")? {
@@ -457,7 +455,7 @@ impl App {
                 Ok(self.live_json())
             }
             "live_stop" => {
-                if self.mode == Mode::Live {
+                if self.in_live() {
                     self.exit_live();
                 }
                 Ok(self.status_json())
@@ -470,7 +468,7 @@ impl App {
             }
             "set_audio" => {
                 self.need_edit()?;
-                if self.mode == Mode::Live {
+                if self.in_live() {
                     return Err("No se cambia el audio mientras se toca en directo".into());
                 }
                 let a = &mut self.lib.audio;
