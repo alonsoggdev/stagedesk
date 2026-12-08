@@ -125,6 +125,23 @@ pub fn segment(ui: &mut egui::Ui, active: bool, text: &str, accent: Color32, on_
     r.clicked()
 }
 
+/// Pestaña de dos líneas: nombre grande y, debajo y en pequeño, la etiqueta fija (p. ej. «Bus 1»).
+pub fn segment2(ui: &mut egui::Ui, active: bool, name: &str, label: &str, accent: Color32, on_accent: Color32, tip: &str) -> bool {
+    let (fill, color, small) = if active { (accent, on_accent, on_accent) } else { (Color32::TRANSPARENT, TEXT, MUTED) };
+    let mut job = egui::text::LayoutJob::default();
+    job.halign = egui::Align::Center;
+    job.append(name, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(13.0), color, ..Default::default() });
+    job.append(&format!("\n{label}"), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(9.5), color: small, ..Default::default() });
+    let b = egui::Button::new(job)
+        .fill(fill)
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(R_FIELD))
+        .min_size(egui::vec2(0.0, 30.0));
+    let r = ui.add(b);
+    let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
+    r.clicked()
+}
+
 /// Caja que agrupa un selector segmentado, como en el diseño.
 pub fn segmented<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()

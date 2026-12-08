@@ -263,13 +263,25 @@ impl App {
                     } else {
                         (format!("FX {}", sn - xp::NUM_BUS), format!("Los faders mueven el envío de cada canal al efecto {}", sn - xp::NUM_BUS))
                     };
-                    if theme::segment(ui, self.mix_sends == Some(sn), &txt, theme::VIOLET, theme::ON_CYAN, &tip) {
+                    // Nombre que tiene el bus o el envío de efecto en la mesa (si lo tiene).
+                    let (kind, n) = if sn <= xp::NUM_BUS { (StripKind::Bus, sn) } else { (StripKind::FxSend, sn - xp::NUM_BUS) };
+                    let custom = all_views.iter().find(|v| v.kind == kind && v.n == n).map(|v| v.name.trim().to_string()).filter(|n| !n.is_empty());
+                    let clicked = match &custom {
+                        Some(name) => theme::segment2(ui, self.mix_sends == Some(sn), name, &txt, theme::VIOLET, theme::ON_CYAN, &tip),
+                        None => theme::segment(ui, self.mix_sends == Some(sn), &txt, theme::VIOLET, theme::ON_CYAN, &tip),
+                    };
+                    if clicked {
                         self.mix_sends = Some(sn);
                     }
                 }
             });
             if let Some(sn) = self.mix_sends {
-                let t = if sn <= xp::NUM_BUS { format!("Bus {sn}") } else { format!("FX {}", sn - xp::NUM_BUS) };
+                let (kind, n) = if sn <= xp::NUM_BUS { (StripKind::Bus, sn) } else { (StripKind::FxSend, sn - xp::NUM_BUS) };
+                let base = if sn <= xp::NUM_BUS { format!("Bus {sn}") } else { format!("FX {}", sn - xp::NUM_BUS) };
+                let t = match all_views.iter().find(|v| v.kind == kind && v.n == n).map(|v| v.name.trim()).filter(|n| !n.is_empty()) {
+                    Some(name) => format!("{name} ({base})"),
+                    None => base,
+                };
                 ui.label(RichText::new(format!("Editando los envíos a {t}: cada fader es lo que manda ese canal")).small().color(theme::VIOLET));
             }
         });
