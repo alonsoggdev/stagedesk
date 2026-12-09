@@ -70,18 +70,32 @@ impl App {
     pub(crate) fn prepare(&mut self, set: &Setlist, idx: usize, ctx: &egui::Context) -> bool {
         let Some(item) = set.items.get(idx) else { return true };
         if item.is_guide() {
-            // Una guía son medio segundo de silencio sin salidas: el programa se para ahí.
-            if self.prepared.contains_key(&0) {
+            // Una guía es silencio sin salidas (medio segundo, o su duración) con el metrónomo: el programa se para al final.
+            let key = item.guide_key();
+            if self.prepared.contains_key(&key) {
                 return true;
             }
+            let g = item.guide.clone().unwrap_or_default();
             let Some(e) = self.engine.as_ref() else { return false };
             let rate = e.shared.sample_rate;
-            let n = (rate as usize / 2).max(1);
+            let secs = if g.bars > 0 { g.secs() } else { 0.5 };
+            let n = ((secs * rate as f64).round() as usize).max(1);
             let clip = stagedeck_engine::Clip::new(0, Arc::new(vec![0.0f32; n]), 0, 0);
             let tr = stagedeck_engine::Track::with_clips("guía", rate, 1, vec![clip], &[], 1.0);
-            let es = stagedeck_engine::Song::new(vec![tr], None);
+            let click = (g.bars > 0).then(|| {
+                let bpm = g.click_bpm();
+                let beats: Vec<u64> = (0..=((secs * bpm / 60.0).ceil() as usize + 1)).map(|b| (b as f64 * 60.0 / bpm * rate as f64).round() as u64).collect();
+                stagedeck_engine::Click {
+                    bpm,
+                    out: self.lib.audio.click_out.max(1) - 1,
+                    gain: self.lib.audio.click_gain,
+                    beats_per_bar: g.bpb(),
+                    beats: Some(Arc::new(beats)),
+                }
+            });
+            let es = stagedeck_engine::Song::new(vec![tr], click);
             let total = es.total_frames();
-            self.prepared.insert(0, Prepared { song: es, total, map: stagedeck_project::Song::default().tempo_map() });
+            self.prepared.insert(key, Prepared { song: es, total, map: stagedeck_project::Song::default().tempo_map() });
             return true;
         }
         let Some(song) = self.lib.song(item.song_id).cloned() else { return true };
@@ -100,7 +114,7 @@ impl App {
 
     pub(crate) fn prepared_for(&self, set: &Setlist, idx: usize) -> Option<&Prepared> {
         let item = set.items.get(idx)?;
-        self.prepared.get(&item.song_id)
+        self.prepared.get(&item.guide_key())
     }
 
 
@@ -254,7 +268,7 @@ impl App {
         for first in [live.win_first, wanted] {
             for i in first..first + 3 {
                 if let Some(it) = set.items.get(i) {
-                    keep.insert(it.song_id);
+                    keep.insert(it.guide_key());
                 }
             }
         }

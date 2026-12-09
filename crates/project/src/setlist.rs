@@ -68,6 +68,26 @@ pub struct Guide {
     /// Tempo orientativo; 0 = sin indicar.
     pub bpm: f64,
     pub notes: String,
+    /// Duración en compases: durante ese tiempo suena solo el metrónomo al dar a play. 0 = sin duración.
+    pub bars: u32,
+    /// Tiempos por compás del metrónomo (0 = 4).
+    pub beats_per_bar: u32,
+}
+
+impl Guide {
+    pub fn bpb(&self) -> u32 {
+        if self.beats_per_bar == 0 { 4 } else { self.beats_per_bar.min(16) }
+    }
+
+    /// Tempo del metrónomo (120 si no se indicó).
+    pub fn click_bpm(&self) -> f64 {
+        if self.bpm >= 20.0 { self.bpm.min(300.0) } else { 120.0 }
+    }
+
+    /// Duración en segundos (0 si no tiene).
+    pub fn secs(&self) -> f64 {
+        self.bars as f64 * self.bpb() as f64 * 60.0 / self.click_bpm()
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -88,6 +108,14 @@ impl SetItem {
 
     pub fn new_guide(name: &str) -> Self {
         Self { song_id: 0, after_song: AfterSong::Wait, guide: Some(Guide { name: name.into(), ..Default::default() }) }
+    }
+
+    /// Clave con la que el directo guarda preparada esta guía: las que suenan igual comparten clave.
+    pub fn guide_key(&self) -> u64 {
+        match &self.guide {
+            Some(g) => (1 << 63) | (g.bars as u64 & 0xF_FFFF) << 32 | ((g.click_bpm() * 10.0) as u64 & 0xF_FFFF) << 8 | g.bpb() as u64,
+            None => self.song_id,
+        }
     }
 
     pub fn is_guide(&self) -> bool {
@@ -198,6 +226,10 @@ mod guide_tests {
         assert!(it.waits());
         let back: SetItem = serde_json::from_str(&serde_json::to_string(&it).unwrap()).unwrap();
         assert_eq!(back.guide.as_ref().unwrap().name, "Bis");
+        let mut g = Guide { bars: 8, bpm: 120.0, ..Default::default() };
+        assert!((g.secs() - 16.0).abs() < 1e-9);
+        g.bars = 0;
+        assert_eq!(g.secs(), 0.0);
         let old: SetItem = serde_json::from_str(r#"{"song_id":3,"after_song":"Continue"}"#).unwrap();
         assert!(!old.is_guide() && !old.waits());
     }

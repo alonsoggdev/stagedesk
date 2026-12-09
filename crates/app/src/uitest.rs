@@ -116,7 +116,7 @@ fn la_interfaz_se_dibuja_en_todas_las_pantallas_sin_bloquearse() {
                 name: "Set".into(),
                 items: vec![
                     stagedeck_project::SetItem { song_id: id, after_song: stagedeck_project::AfterSong::Continue, guide: None },
-                    stagedeck_project::SetItem::new_guide("Bis"),
+                    { let mut g = stagedeck_project::SetItem::new_guide("Bis"); if let Some(x) = g.guide.as_mut() { x.bars = 2; x.bpm = 120.0; } g },
                     stagedeck_project::SetItem::new(id2),
                 ],
                 ..Default::default()
