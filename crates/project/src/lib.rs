@@ -150,6 +150,10 @@ pub struct Song {
     /// Enviar la escena automáticamente al empezar la canción en directo.
     pub scene_auto: bool,
     pub notes: String,
+    /// Compases de silencio antes de que empiece el audio.
+    pub lead_bars: u32,
+    /// Compases de silencio después de que acabe.
+    pub tail_bars: u32,
 }
 
 impl Default for Song {
@@ -166,13 +170,15 @@ impl Default for Song {
             scene: None,
             scene_auto: true,
             notes: String::new(),
+            lead_bars: 0,
+            tail_bars: 0,
         }
     }
 }
 
 impl Song {
     pub fn tempo_map(&self) -> TempoMap {
-        TempoMap::new(self.bpm, &self.tempo)
+        TempoMap::new(self.bpm, &self.tempo).with_lead(self.lead_bars, self.beats_per_bar)
     }
 
     /// Primera salida libre tras las que ya usan las pistas (base 1).

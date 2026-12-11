@@ -59,6 +59,9 @@ fn validate_song(s: &Song) -> Result<(), String> {
     if !(20.0..=300.0).contains(&s.bpm) {
         return Err(format!("El tempo original debe estar entre 20 y 300 bpm (es {})", s.bpm));
     }
+    if s.lead_bars > 64 || s.tail_bars > 64 {
+        return Err("El silencio al principio y al final debe ser de 64 compases como mucho".into());
+    }
     if s.beats_per_bar == 0 || s.beats_per_bar > 16 {
         return Err("Los tiempos por compás deben estar entre 1 y 16".into());
     }

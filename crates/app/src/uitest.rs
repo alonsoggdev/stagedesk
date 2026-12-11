@@ -166,7 +166,7 @@ fn la_interfaz_se_dibuja_en_todas_las_pantallas_sin_bloquearse() {
             std::env::set_var("USERPROFILE", &tmp3);
             std::env::set_var("HOME", &tmp3);
             let mut lib = Library::default();
-            let mut song = Song { name: "Guardada".into(), bpm: 120.0, ..Default::default() };
+            let mut song = Song { name: "Guardada".into(), bpm: 120.0, lead_bars: 1, tail_bars: 2, ..Default::default() };
             for f in ["1-bombo.wav", "4-sintes.wav"] {
                 let p = stems.join(f);
                 let info = wavio::probe(&p).unwrap();

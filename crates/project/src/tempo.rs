@@ -33,6 +33,8 @@ pub struct TempoMap {
     bpm0: f64,
     segs: Vec<Seg>,
     points: Vec<TempoPoint>,
+    /// Segundos de silencio antes del tiempo 0.
+    lead: f64,
 }
 
 fn clamp_bpm(b: f64) -> f64 {
@@ -80,7 +82,17 @@ impl TempoMap {
             cur_v = p.bpm;
         }
         segs.push(Seg { beat: cur_beat, time: cur_time, v0: cur_v, v1: cur_v, len: f64::INFINITY });
-        Self { bpm0, segs, points: pts }
+        Self { bpm0, segs, points: pts, lead: 0.0 }
+    }
+
+    /// Deja `bars` compases de silencio antes de la canción, al tempo inicial.
+    pub fn with_lead(mut self, bars: u32, beats_per_bar: u32) -> Self {
+        self.lead = bars as f64 * beats_per_bar.max(1) as f64 * 60.0 / self.segs[0].v0;
+        self
+    }
+
+    pub fn lead(&self) -> f64 {
+        self.lead
     }
 
     pub fn bpm0(&self) -> f64 {
@@ -93,17 +105,18 @@ impl TempoMap {
         let i = self.segs.partition_point(|s| s.beat <= beat).saturating_sub(1);
         let s = &self.segs[i];
         let d = beat - s.beat;
-        if (s.v1 - s.v0).abs() > 1e-9 && s.len.is_finite() {
-            let v = s.v0 + (s.v1 - s.v0) * d / s.len;
-            s.time + 60.0 * s.len / (s.v1 - s.v0) * (v / s.v0).ln()
-        } else {
-            s.time + 60.0 * d / s.v0
-        }
+        self.lead
+            + if (s.v1 - s.v0).abs() > 1e-9 && s.len.is_finite() {
+                let v = s.v0 + (s.v1 - s.v0) * d / s.len;
+                s.time + 60.0 * s.len / (s.v1 - s.v0) * (v / s.v0).ln()
+            } else {
+                s.time + 60.0 * d / s.v0
+            }
     }
 
     /// Inversa de `time_at_beat`.
     pub fn beat_at_time(&self, secs: f64) -> f64 {
-        let secs = secs.max(0.0);
+        let secs = (secs - self.lead).max(0.0);
         let i = self.segs.partition_point(|s| s.time <= secs).saturating_sub(1);
         let s = &self.segs[i];
         let dt = secs - s.time;
@@ -235,5 +248,18 @@ mod tests {
         let last = k.last().unwrap();
         assert!(last.1 >= 8.0 * 0.5 - 1e-9);
         assert!((last.0 - m.time_at_beat(last.1 * 120.0 / 60.0)).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod lead_tests {
+    use super::*;
+
+    #[test]
+    fn el_silencio_inicial_desplaza_la_cancion() {
+        let m = TempoMap::new(120.0, &[]).with_lead(2, 4);
+        assert!((m.time_at_beat(0.0) - 4.0).abs() < 1e-9);
+        assert_eq!(m.beat_at_time(1.0), 0.0);
+        assert!((m.beat_at_time(5.0) - 2.0).abs() < 1e-9);
     }
 }

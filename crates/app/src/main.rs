@@ -578,10 +578,27 @@ impl App {
                 t.gain_linear(),
             ));
         }
+        // Silencio extra al final: una pista muda, sin salidas, que alarga la canción.
+        let mut end = out.total_frames();
+        if end == 0 {
+            end = (map.lead() * rate as f64).round() as u64;
+        }
+        if song.tail_bars > 0 {
+            let last = map.beat_at_time(end as f64 / rate as f64);
+            let spb = 60.0 / map.bpm_at_beat(last).max(1.0);
+            end += (song.tail_bars as f64 * song.beats_per_bar.max(1) as f64 * spb * rate as f64).round() as u64;
+        }
+        if end > out.total_frames() {
+            let clip = stagedeck_engine::Clip::new(end - 1, Arc::new(vec![0.0f32]), 0, 0);
+            out.tracks.push(Track::with_clips("silencio", rate, 1, vec![clip], &[], 1.0));
+        }
         let total_secs = out.total_frames() as f64 / rate as f64;
         let last_beat = map.beat_at_time(total_secs).ceil() as usize + 1;
-        let beats: Vec<u64> =
-            (0..=last_beat).map(|b| (map.time_at_beat(b as f64) * rate as f64).round() as u64).collect();
+        // El metrónomo también marca los compases de silencio del principio (cuenta de entrada).
+        let lead_beats = song.lead_bars as usize * song.beats_per_bar.max(1) as usize;
+        let mut beats: Vec<u64> =
+            (0..lead_beats).map(|b| (b as f64 * map.lead() / lead_beats as f64 * rate as f64).round() as u64).collect();
+        beats.extend((0..=last_beat).map(|b| (map.time_at_beat(b as f64) * rate as f64).round() as u64));
         out.click = Some(Click {
             bpm: song.bpm.max(1.0),
             out: self.lib.audio.click_out.max(1) - 1,
@@ -785,13 +802,16 @@ impl App {
                     let clips = t.effective_clips(len * s.bpm / 60.0);
                     for (i, slot) in env.iter_mut().enumerate() {
                         let time = i as f64 / loader::ENV_BINS as f64 * total;
+                        if time < map.lead() {
+                            continue;
+                        }
                         // Segundo del audio original que suena en ese instante (respetando los clips).
                         let src_time = if t.follow_tempo {
                             let beat = map.beat_at_time(time);
                             let Some(c) = clips.iter().find(|c| beat >= c.pos_beat && beat < c.end()) else { continue };
                             (c.src_beat + beat - c.pos_beat) * 60.0 / map.bpm0()
                         } else {
-                            time
+                            time - map.lead()
                         };
                         let idx = (src_time / len * loader::ENV_BINS as f64) as usize;
                         if idx < loader::ENV_BINS {
@@ -1141,6 +1161,20 @@ impl App {
             }
 
             ui.add_space(12.0);
+            theme::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    theme::caps(ui, "Silencio extra");
+                    ui.label(theme::mono("Al principio"));
+                    ui.add(egui::DragValue::new(&mut s.lead_bars).range(0..=64).speed(0.1).suffix(" compases"))
+                        .on_hover_text("Compases antes de que empiece el audio; con el clic activado sirven de cuenta de entrada");
+                    ui.add_space(12.0);
+                    ui.label(theme::mono("Al final"));
+                    ui.add(egui::DragValue::new(&mut s.tail_bars).range(0..=64).speed(0.1).suffix(" compases"))
+                        .on_hover_text("Compases de silencio después de que acabe el audio");
+                });
+            });
+
+            ui.add_space(12.0);
             theme::card(ui, |ui| tempo_ui::tempo_editor(ui, &mut s, pos_beat));
 
             ui.add_space(12.0);
@@ -1221,6 +1255,8 @@ impl App {
             let resync = s.tracks != original.tracks
                 || s.bpm != original.bpm
                 || s.beats_per_bar != original.beats_per_bar
+                || s.lead_bars != original.lead_bars
+                || s.tail_bars != original.tail_bars
                 || s.tempo != original.tempo;
             if let Some(slot) = self.lib.song_mut(id) {
                 *slot = s;
