@@ -16,8 +16,7 @@ las reproduce en el orden del concierto y controla la mesa de mezclas.
 
 Vale para los Mac con chip de Apple (M1 o posterior).
 
-1. Entra en la página de [descargas](https://github.com/alonsoggdev/stagedesk/releases)
-   (necesitas que te hayan dado acceso).
+1. Entra en la página de [descargas](https://github.com/alonsoggdev/stagedesk/releases).
 2. En la versión de arriba, descarga **StageDeck-macos-arm64.dmg**.
 3. Ábrelo y arrastra **StageDeck** a tu carpeta **Aplicaciones**.
 4. Abre StageDeck. La primera vez el Mac dirá que no puede comprobar la aplicación:
@@ -36,8 +35,7 @@ xattr -cr /Applications/StageDeck.app
 Vale para Windows 10 y 11 de 64 bits. La versión de Windows es nueva y todavía está en pruebas:
 compruébala con tu equipo antes de usarla en un concierto.
 
-1. Entra en la página de [descargas](https://github.com/alonsoggdev/stagedesk/releases)
-   (necesitas que te hayan dado acceso).
+1. Entra en la página de [descargas](https://github.com/alonsoggdev/stagedesk/releases).
 2. En la versión de arriba, descarga **StageDeck-windows-x64-setup.exe**.
 3. Ábrelo. Si Windows dice que ha protegido tu PC, pulsa **Más información ▸ Ejecutar de todas formas**.
 4. Sigue los pasos. No pide permisos de administrador y deja un acceso directo en el escritorio y en el menú Inicio.
