@@ -18,6 +18,7 @@ mod theme;
 mod update_ui;
 mod stretchjob;
 mod tempo_ui;
+mod project_ui;
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
 use serde_json::json;
@@ -150,6 +151,7 @@ struct App {
     srx: Receiver<stretchjob::Done>,
     /// Hay que reconstruir lo que suena; el valor dice si se conserva la posición.
     need_sync: Option<bool>,
+    bundle_job: Option<project_ui::BundleJob>,
 
     upd: Updates,
     pending_exit: Option<Instant>,
@@ -261,6 +263,7 @@ impl App {
             stx,
             srx,
             need_sync: None,
+            bundle_job: None,
             upd: Updates::new(),
             pending_exit: None,
             egui_ctx: ctx.clone(),
@@ -862,6 +865,22 @@ impl App {
                     {
                         self.save_as(p);
                     }
+                }
+                ui.separator();
+                let idle = self.bundle_job.is_none();
+                if ui.add_enabled(idle, egui::Button::new("Exportar proyecto…"))
+                    .on_hover_text("Un solo archivo con todas las canciones, setlists, ajustes y audios, para pasarlo a otro ordenador")
+                    .clicked()
+                {
+                    ui.close();
+                    self.export_project(ui.ctx());
+                }
+                if ui.add_enabled(idle && self.live.is_none(), egui::Button::new("Importar proyecto…"))
+                    .on_hover_text("Abre un proyecto exportado. Tu biblioteca actual no se borra")
+                    .clicked()
+                {
+                    ui.close();
+                    self.pick_import(ui.ctx());
                 }
                 ui.separator();
                 ui.label(RichText::new(self.lib_path.display().to_string()).small().weak());
@@ -1619,6 +1638,7 @@ impl App {
         self.upd_tick(ctx);
         self.api_poll();
         self.poll_loader();
+        self.poll_bundle();
         self.poll_stretch();
         self.midi_poll();
         // Mientras se arrastra o se escribe no se recalcula nada: se espera a que pare la edición.
@@ -1659,7 +1679,11 @@ impl App {
         self.guard_close(&ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if !dropped.is_empty() && self.mode == Mode::Edit && !self.locked {
-            self.add_files(dropped);
+            let project = dropped.iter().find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(stagedeck_project::bundle::EXTENSION)));
+            match project.cloned() {
+                Some(p) => self.import_project(&ctx, p),
+                None => self.add_files(dropped),
+            }
         }
 
         if self.in_live() {

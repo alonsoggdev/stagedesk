@@ -12,6 +12,7 @@ pub mod setlist;
 pub mod tempo;
 pub use clips::ClipDef;
 pub use scene::{Scene, SceneValue};
+pub mod bundle;
 pub use setlist::{AfterSong, Guide, SetItem, Setlist};
 pub use tempo::{TempoMap, TempoPoint};
 
