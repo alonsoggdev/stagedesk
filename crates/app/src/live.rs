@@ -61,7 +61,7 @@ impl App {
             for p in &load {
                 self.pending.insert(p.clone());
             }
-            loader::spawn(load, self.tx.clone(), ctx.clone());
+            loader::spawn(load, self.lib.audio.rate, self.tx.clone(), ctx.clone());
         }
         all
     }

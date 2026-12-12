@@ -353,6 +353,13 @@ impl App {
         }
         self.overview = None;
         let a = self.lib.audio.clone();
+        // El audio ya cargado a otra frecuencia hay que volver a convertirlo.
+        if self.cache.values().any(|w| w.rate != a.rate) {
+            self.cache.retain(|_, w| w.rate == a.rate);
+            self.stretched.clear();
+            self.prepared.clear();
+            self.need_sync = Some(false);
+        }
         let device = (!a.device.is_empty()).then(|| a.device.clone());
         let channels = match devices::max_channels(None, device.as_deref(), a.rate) {
             Ok(c) => c,
@@ -456,7 +463,10 @@ impl App {
             self.pending.remove(&done.path);
             match done.result {
                 Ok(w) => {
-                    self.cache.insert(done.path, w);
+                    // Si la frecuencia cambió mientras cargaba, se descarta y se vuelve a pedir.
+                    if w.rate == self.lib.audio.rate {
+                        self.cache.insert(done.path, w);
+                    }
                 }
                 Err(e) => {
                     self.errors.insert(done.path, e);
@@ -509,7 +519,7 @@ impl App {
             for p in &load {
                 self.pending.insert(p.clone());
             }
-            loader::spawn(load, self.tx.clone(), ctx.clone());
+            loader::spawn(load, self.lib.audio.rate, self.tx.clone(), ctx.clone());
         }
         if missing {
             return None;

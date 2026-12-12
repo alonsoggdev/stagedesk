@@ -27,10 +27,10 @@ pub struct Done {
     pub result: Result<Wav, String>,
 }
 
-pub fn spawn(paths: Vec<PathBuf>, tx: Sender<Done>, ctx: eframe::egui::Context) {
+pub fn spawn(paths: Vec<PathBuf>, rate: u32, tx: Sender<Done>, ctx: eframe::egui::Context) {
     std::thread::spawn(move || {
         for path in paths {
-            let result = load_one(&path);
+            let result = load_one(&path, rate);
             if tx.send(Done { path, result }).is_err() {
                 return;
             }
@@ -39,9 +39,14 @@ pub fn spawn(paths: Vec<PathBuf>, tx: Sender<Done>, ctx: eframe::egui::Context) 
     });
 }
 
-fn load_one(path: &PathBuf) -> Result<Wav, String> {
-    let l = wav::load(path).map_err(|e| format!("{e:#}"))?;
+fn load_one(path: &PathBuf, rate: u32) -> Result<Wav, String> {
+    let mut l = wav::load(path).map_err(|e| format!("{e:#}"))?;
     let ch = l.channels.max(1) as usize;
+    // Se convierte en memoria a la frecuencia del audio; el archivo original no se toca.
+    if l.sample_rate != rate {
+        l.data = wav::resample(&l.data, ch, l.sample_rate, rate);
+        l.sample_rate = rate;
+    }
     let frames = l.data.len() / ch;
     let mut env = vec![0f32; ENV_BINS];
     if frames > 0 {

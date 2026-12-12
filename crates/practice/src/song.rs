@@ -71,10 +71,14 @@ pub fn build(song: Song, base: &Path, speed: f64, mut cache: Cache) -> Result<Re
         if rate == 0 {
             rate = audio.rate;
         }
-        if audio.rate != rate {
-            warnings.push(format!("«{}» está a {} Hz y el resto a {rate} Hz; no se reproduce", t.name, audio.rate));
-            continue;
-        }
+        let audio = if audio.rate == rate {
+            audio
+        } else {
+            let data = wav::resample(&audio.data, audio.channels, audio.rate, rate);
+            let a = Arc::new(Audio { data: Arc::new(data), channels: audio.channels, rate });
+            cache.insert(path.clone(), a.clone());
+            a
+        };
         // Al cambiar la velocidad se estiran todas, también las que en la mesa no siguen el tempo.
         let mut track = t.clone();
         track.follow_tempo |= changed;
