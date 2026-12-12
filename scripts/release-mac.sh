@@ -31,6 +31,10 @@ rm -rf dist && mkdir -p dist/pkg/StageDeck.app/Contents/MacOS
 cp target/release/stagedeck dist/pkg/StageDeck.app/Contents/MacOS/stagedeck
 cp target/release/stagedeck-mcp dist/pkg/StageDeck.app/Contents/MacOS/stagedeck-mcp
 cp packaging/macos/Info.plist dist/pkg/StageDeck.app/Contents/Info.plist
+plutil -replace CFBundleVersion -string "$V" dist/pkg/StageDeck.app/Contents/Info.plist
+plutil -replace CFBundleShortVersionString -string "$V" dist/pkg/StageDeck.app/Contents/Info.plist
+mkdir -p dist/pkg/StageDeck.app/Contents/Resources
+cp packaging/macos/StageDeck.icns dist/pkg/StageDeck.app/Contents/Resources/StageDeck.icns
 cp target/release/stagedeck-audiotest dist/pkg/
 cp target/release/stagedeck-mcp dist/pkg/
 codesign --force --deep --sign - dist/pkg/StageDeck.app

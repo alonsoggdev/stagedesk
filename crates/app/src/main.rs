@@ -82,7 +82,9 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([900.0, 560.0])
-            .with_title("StageDeck"),
+            .with_title("StageDeck")
+            // Sin esto, eframe pone en el Dock su icono por defecto al abrir la ventana.
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("icono PNG válido")),
         ..Default::default()
     };
     eframe::run_native(

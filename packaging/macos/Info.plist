@@ -6,9 +6,10 @@
   <key>CFBundleDisplayName</key><string>StageDeck</string>
   <key>CFBundleIdentifier</key><string>dev.alonsogg.stagedeck</string>
   <key>CFBundleExecutable</key><string>stagedeck</string>
+  <key>CFBundleIconFile</key><string>StageDeck</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>0.5.4</string>
-  <key>CFBundleShortVersionString</key><string>0.5.4</string>
+  <key>CFBundleVersion</key><string>0.5.10</string>
+  <key>CFBundleShortVersionString</key><string>0.5.10</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
