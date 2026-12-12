@@ -33,8 +33,17 @@ xattr -cr /Applications/StageDeck.app
 
 ## Instalar en Windows
 
-Ahora mismo **no publicamos instalador para Windows**: las versiones nuevas son solo para Mac.
-Si necesitas usarla en un PC, pídesela a quien mantiene el proyecto.
+Vale para Windows 10 y 11 de 64 bits. La versión de Windows es nueva y todavía está en pruebas:
+compruébala con tu equipo antes de usarla en un concierto.
+
+1. Entra en la página de [descargas](https://github.com/alonsoggdev/stagedesk/releases)
+   (necesitas que te hayan dado acceso).
+2. En la versión de arriba, descarga **StageDeck-windows-x64-setup.exe**.
+3. Ábrelo. Si Windows dice que ha protegido tu PC, pulsa **Más información ▸ Ejecutar de todas formas**.
+4. Sigue los pasos. No pide permisos de administrador y deja un acceso directo en el escritorio y en el menú Inicio.
+5. Si pregunta si permites conexiones de red, acepta: es para hablar con la mesa.
+
+Para quitarla: **Configuración ▸ Aplicaciones ▸ StageDeck ▸ Desinstalar**. Tus canciones no se borran.
 
 ## Instalar en el móvil Android (solo para practicar)
 
