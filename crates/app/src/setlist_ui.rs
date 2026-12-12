@@ -113,7 +113,12 @@ impl App {
                             ui.label(RichText::new("GUÍA").small().strong().color(theme::VIOLET)).on_hover_text("Canción de guía: sin pistas, solo un aviso en el concierto");
                             ui.add(egui::TextEdit::singleline(&mut g.name).desired_width(120.0).hint_text("Nombre"));
                             ui.add(egui::DragValue::new(&mut g.bpm).range(0.0..=300.0).speed(0.5).suffix(" bpm")).on_hover_text("Tempo orientativo (0 = sin indicar)");
-                            ui.add(egui::TextEdit::singleline(&mut g.notes).desired_width(140.0).hint_text("Notas"));
+                            ui.add(egui::DragValue::new(&mut g.bars).range(0..=999).suffix(" compases")).on_hover_text("Duración: al dar a play suena solo el metrónomo ese tiempo (0 = sin duración, solo aviso)");
+                            ui.add(egui::DragValue::new(&mut g.beats_per_bar).range(0..=16).custom_formatter(|v, _| if v < 1.0 { "4/4".into() } else { format!("{v:.0}/4") }).speed(0.1)).on_hover_text("Tiempos por compás del metrónomo");
+                            if g.bars > 0 {
+                                ui.label(RichText::new(format!("{:.0} s", g.secs())).weak());
+                            }
+                            ui.add(egui::TextEdit::singleline(&mut g.notes).desired_width(120.0).hint_text("Notas"));
                         });
                     } else {
                         let cur_name = songs.iter().find(|(sid, _)| *sid == it.song_id).map(|x| x.1.clone()).unwrap_or("(borrada)".into());

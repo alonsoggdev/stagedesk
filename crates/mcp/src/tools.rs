@@ -77,7 +77,7 @@ MESA XR18\n\
 /ch/01/mix/on (1 = suena, 0 = silenciado), /ch/01/eq/2/g, /bus/1/mix/fader, /dca/1/fader, /config/mute/1.";
 
 pub fn all() -> Vec<Tool> {
-    let song_doc = "Campos de la canción: name (texto), bpm (tempo original de los stems, 20-300), beats_per_bar (1-16), click_on (bool), \
+    let song_doc = "Campos de la canción: name (texto), bpm (tempo original de los stems, 20-300), beats_per_bar (1-16), click_on (bool), lead_bars y tail_bars (compases de silencio al principio y al final, 0-64), \
 notes (texto), scene_auto (bool), \
 tracks[{name, path (WAV), out (salida base 1), out_count (1 mono / 2 estéreo), gain_db (-60..12), muted, follow_tempo (bool), \
 clips[{src_beat, len_beats, pos_beat}] (vacío = archivo entero)}], \

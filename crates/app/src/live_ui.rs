@@ -58,6 +58,9 @@ impl App {
                 if g.bpm > 0.0 {
                     t.push_str(&format!("   {:.0} bpm", g.bpm));
                 }
+                if g.bars > 0 {
+                    t.push_str(&format!("   {} compases · metrónomo", g.bars));
+                }
                 ui.label(RichText::new(t).monospace().size(24.0).color(theme::MUTED));
                 if !g.notes.is_empty() {
                     ui.label(RichText::new(&g.notes).size(20.0).color(theme::CYAN));

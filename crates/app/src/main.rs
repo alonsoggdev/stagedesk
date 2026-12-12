@@ -18,6 +18,7 @@ mod theme;
 mod update_ui;
 mod stretchjob;
 mod tempo_ui;
+mod project_ui;
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
 use serde_json::json;
@@ -25,9 +26,8 @@ use update_ui::{UpStatus, Updates};
 use loader::Wav;
 use stagedeck_engine::midi::MidiHub;
 use stagedeck_xair::params::StripKind;
-use stagedeck_engine::{devices, wav as wavio, Click, Options, Player, Song as EngineSong, Track};
+use stagedeck_engine::{devices, wav as wavio, Options, Player, Song as EngineSong, Track};
 use std::sync::Arc;
-use stagedeck_project::clips::merge_contiguous;
 use stagedeck_project::midi::PedalState;
 use stagedeck_project::{resolve_path, store_path, ClipDef, Library, Section, Song, TrackDef};
 use std::collections::{HashMap, HashSet};
@@ -152,6 +152,7 @@ struct App {
     srx: Receiver<stretchjob::Done>,
     /// Hay que reconstruir lo que suena; el valor dice si se conserva la posición.
     need_sync: Option<bool>,
+    bundle_job: Option<project_ui::BundleJob>,
 
     upd: Updates,
     pending_exit: Option<Instant>,
@@ -263,6 +264,7 @@ impl App {
             stx,
             srx,
             need_sync: None,
+            bundle_job: None,
             upd: Updates::new(),
             pending_exit: None,
             egui_ctx: ctx.clone(),
@@ -477,7 +479,7 @@ impl App {
 
     /// Trozos continuos de una pista ya cargada, en tiempos del audio original.
     fn track_runs(&self, t: &TrackDef, bpm0: f64, w: &Wav) -> Vec<ClipDef> {
-        merge_contiguous(&t.effective_clips(w.secs() * bpm0 / 60.0))
+        stagedeck_render::track_runs(t, bpm0, w.secs())
     }
 
     /// Construye lo que suena de `song` con el mapa de tempo `map`. Si falta cargar o estirar algo,
@@ -548,26 +550,9 @@ impl App {
             if w.rate != rate {
                 continue;
             }
-            let whole_beats = w.secs() * bpm0 / 60.0;
-            let mut clips = Vec::new();
-            for run in self.track_runs(t, bpm0, w) {
-                let start = (map.time_at_beat(run.pos_beat) * rate as f64).round() as u64;
-                let data: Arc<Vec<f32>> = if t.follow_tempo && !identity {
-                    match self.stretched.get(&stretchjob::key(&p, fp, &run)) {
-                        Some(d) => d.clone(),
-                        None => continue,
-                    }
-                } else if run.src_beat <= 1e-9 && run.len_beats >= whole_beats - 1e-6 {
-                    w.data.clone()
-                } else {
-                    let ch = w.channels as usize;
-                    let a = (run.src_beat * 60.0 / bpm0 * rate as f64).round() as usize;
-                    let b = ((run.src_beat + run.len_beats) * 60.0 / bpm0 * rate as f64).round() as usize;
-                    let (a, b) = (a.min(w.frames), b.min(w.frames));
-                    Arc::new(w.data[a * ch..b.max(a) * ch].to_vec())
-                };
-                clips.push(stagedeck_engine::Clip::new(start, data, 32, 32));
-            }
+            let clips = stagedeck_render::track_clips(t, bpm0, map, &w.data, w.channels as usize, rate, |run| {
+                self.stretched.get(&stretchjob::key(&p, fp, run)).cloned()
+            });
             if clips.is_empty() {
                 continue;
             }
@@ -580,17 +565,7 @@ impl App {
                 t.gain_linear(),
             ));
         }
-        let total_secs = out.total_frames() as f64 / rate as f64;
-        let last_beat = map.beat_at_time(total_secs).ceil() as usize + 1;
-        let beats: Vec<u64> =
-            (0..=last_beat).map(|b| (map.time_at_beat(b as f64) * rate as f64).round() as u64).collect();
-        out.click = Some(Click {
-            bpm: song.bpm.max(1.0),
-            out: self.lib.audio.click_out.max(1) - 1,
-            gain: self.lib.audio.click_gain,
-            beats_per_bar: song.beats_per_bar.max(1),
-            beats: Some(Arc::new(beats)),
-        });
+        stagedeck_render::finish_song(&mut out, song, map, rate, self.lib.audio.click_out.max(1) - 1, self.lib.audio.click_gain);
         Some(out)
     }
 
@@ -787,13 +762,16 @@ impl App {
                     let clips = t.effective_clips(len * s.bpm / 60.0);
                     for (i, slot) in env.iter_mut().enumerate() {
                         let time = i as f64 / loader::ENV_BINS as f64 * total;
+                        if time < map.lead() {
+                            continue;
+                        }
                         // Segundo del audio original que suena en ese instante (respetando los clips).
                         let src_time = if t.follow_tempo {
                             let beat = map.beat_at_time(time);
                             let Some(c) = clips.iter().find(|c| beat >= c.pos_beat && beat < c.end()) else { continue };
                             (c.src_beat + beat - c.pos_beat) * 60.0 / map.bpm0()
                         } else {
-                            time
+                            time - map.lead()
                         };
                         let idx = (src_time / len * loader::ENV_BINS as f64) as usize;
                         if idx < loader::ENV_BINS {
@@ -844,6 +822,22 @@ impl App {
                     {
                         self.save_as(p);
                     }
+                }
+                ui.separator();
+                let idle = self.bundle_job.is_none();
+                if ui.add_enabled(idle, egui::Button::new("Exportar proyecto…"))
+                    .on_hover_text("Un solo archivo con todas las canciones, setlists, ajustes y audios, para pasarlo a otro ordenador")
+                    .clicked()
+                {
+                    ui.close();
+                    self.export_project(ui.ctx());
+                }
+                if ui.add_enabled(idle && self.live.is_none(), egui::Button::new("Importar proyecto…"))
+                    .on_hover_text("Abre un proyecto exportado. Tu biblioteca actual no se borra")
+                    .clicked()
+                {
+                    ui.close();
+                    self.pick_import(ui.ctx());
                 }
                 ui.separator();
                 ui.label(RichText::new(self.lib_path.display().to_string()).small().weak());
@@ -1143,6 +1137,20 @@ impl App {
             }
 
             ui.add_space(12.0);
+            theme::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    theme::caps(ui, "Silencio extra");
+                    ui.label(theme::mono("Al principio"));
+                    ui.add(egui::DragValue::new(&mut s.lead_bars).range(0..=64).speed(0.1).suffix(" compases"))
+                        .on_hover_text("Compases antes de que empiece el audio; con el clic activado sirven de cuenta de entrada");
+                    ui.add_space(12.0);
+                    ui.label(theme::mono("Al final"));
+                    ui.add(egui::DragValue::new(&mut s.tail_bars).range(0..=64).speed(0.1).suffix(" compases"))
+                        .on_hover_text("Compases de silencio después de que acabe el audio");
+                });
+            });
+
+            ui.add_space(12.0);
             theme::card(ui, |ui| tempo_ui::tempo_editor(ui, &mut s, pos_beat));
 
             ui.add_space(12.0);
@@ -1223,6 +1231,8 @@ impl App {
             let resync = s.tracks != original.tracks
                 || s.bpm != original.bpm
                 || s.beats_per_bar != original.beats_per_bar
+                || s.lead_bars != original.lead_bars
+                || s.tail_bars != original.tail_bars
                 || s.tempo != original.tempo;
             if let Some(slot) = self.lib.song_mut(id) {
                 *slot = s;
@@ -1585,6 +1595,7 @@ impl App {
         self.upd_tick(ctx);
         self.api_poll();
         self.poll_loader();
+        self.poll_bundle();
         self.poll_stretch();
         self.midi_poll();
         // Mientras se arrastra o se escribe no se recalcula nada: se espera a que pare la edición.
@@ -1625,7 +1636,11 @@ impl App {
         self.guard_close(&ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if !dropped.is_empty() && self.mode == Mode::Edit && !self.locked {
-            self.add_files(dropped);
+            let project = dropped.iter().find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(stagedeck_project::bundle::EXTENSION)));
+            match project.cloned() {
+                Some(p) => self.import_project(&ctx, p),
+                None => self.add_files(dropped),
+            }
         }
 
         if self.in_live() {

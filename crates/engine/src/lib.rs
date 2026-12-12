@@ -6,6 +6,7 @@
 //! reserva memoria ni usa bloqueos.
 
 pub mod devices;
+#[cfg(not(target_os = "android"))]
 pub mod midi;
 pub mod player;
 pub mod stretch;

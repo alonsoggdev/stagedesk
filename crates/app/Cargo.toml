@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 stagedeck-engine = { path = "../engine" }
+stagedeck-render = { path = "../render" }
 stagedeck-project = { path = "../project" }
 stagedeck-xair = { path = "../xair" }
 stagedeck-updater = { path = "../updater" }
