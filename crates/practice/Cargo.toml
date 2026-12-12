@@ -1,0 +1,28 @@
+[package]
+name = "stagedeck-practice"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "StageDeck para practicar en el móvil: reproduce un proyecto por la salida del teléfono"
+
+[lib]
+name = "stagedeck_practice"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "stagedeck-practice-preview"
+path = "src/main.rs"
+
+[dependencies]
+stagedeck-engine = { path = "../engine" }
+stagedeck-project = { path = "../project" }
+stagedeck-render = { path = "../render" }
+
+# En el ordenador, el mismo motor gráfico que la app principal (activar «glow» cambiaría también el suyo).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
+jni = "0.21"
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }

@@ -3,5 +3,4 @@
 !assets/**/*.wav
 .DS_Store
 *.log
-
 /dist/

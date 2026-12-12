@@ -125,6 +125,12 @@ pub fn print_all() {
         }
     }
 
+    #[cfg(not(target_os = "android"))]
+    print_midi();
+}
+
+#[cfg(not(target_os = "android"))]
+fn print_midi() {
     println!("\nEntradas MIDI:");
     match midir::MidiInput::new("stagedeck-list") {
         Ok(input) => {

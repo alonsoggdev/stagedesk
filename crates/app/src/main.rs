@@ -26,9 +26,8 @@ use update_ui::{UpStatus, Updates};
 use loader::Wav;
 use stagedeck_engine::midi::MidiHub;
 use stagedeck_xair::params::StripKind;
-use stagedeck_engine::{devices, wav as wavio, Click, Options, Player, Song as EngineSong, Track};
+use stagedeck_engine::{devices, wav as wavio, Options, Player, Song as EngineSong, Track};
 use std::sync::Arc;
-use stagedeck_project::clips::merge_contiguous;
 use stagedeck_project::midi::PedalState;
 use stagedeck_project::{resolve_path, store_path, ClipDef, Library, Section, Song, TrackDef};
 use std::collections::{HashMap, HashSet};
@@ -478,7 +477,7 @@ impl App {
 
     /// Trozos continuos de una pista ya cargada, en tiempos del audio original.
     fn track_runs(&self, t: &TrackDef, bpm0: f64, w: &Wav) -> Vec<ClipDef> {
-        merge_contiguous(&t.effective_clips(w.secs() * bpm0 / 60.0))
+        stagedeck_render::track_runs(t, bpm0, w.secs())
     }
 
     /// Construye lo que suena de `song` con el mapa de tempo `map`. Si falta cargar o estirar algo,
@@ -549,26 +548,9 @@ impl App {
             if w.rate != rate {
                 continue;
             }
-            let whole_beats = w.secs() * bpm0 / 60.0;
-            let mut clips = Vec::new();
-            for run in self.track_runs(t, bpm0, w) {
-                let start = (map.time_at_beat(run.pos_beat) * rate as f64).round() as u64;
-                let data: Arc<Vec<f32>> = if t.follow_tempo && !identity {
-                    match self.stretched.get(&stretchjob::key(&p, fp, &run)) {
-                        Some(d) => d.clone(),
-                        None => continue,
-                    }
-                } else if run.src_beat <= 1e-9 && run.len_beats >= whole_beats - 1e-6 {
-                    w.data.clone()
-                } else {
-                    let ch = w.channels as usize;
-                    let a = (run.src_beat * 60.0 / bpm0 * rate as f64).round() as usize;
-                    let b = ((run.src_beat + run.len_beats) * 60.0 / bpm0 * rate as f64).round() as usize;
-                    let (a, b) = (a.min(w.frames), b.min(w.frames));
-                    Arc::new(w.data[a * ch..b.max(a) * ch].to_vec())
-                };
-                clips.push(stagedeck_engine::Clip::new(start, data, 32, 32));
-            }
+            let clips = stagedeck_render::track_clips(t, bpm0, map, &w.data, w.channels as usize, rate, |run| {
+                self.stretched.get(&stretchjob::key(&p, fp, run)).cloned()
+            });
             if clips.is_empty() {
                 continue;
             }
@@ -581,34 +563,7 @@ impl App {
                 t.gain_linear(),
             ));
         }
-        // Silencio extra al final: una pista muda, sin salidas, que alarga la canción.
-        let mut end = out.total_frames();
-        if end == 0 {
-            end = (map.lead() * rate as f64).round() as u64;
-        }
-        if song.tail_bars > 0 {
-            let last = map.beat_at_time(end as f64 / rate as f64);
-            let spb = 60.0 / map.bpm_at_beat(last).max(1.0);
-            end += (song.tail_bars as f64 * song.beats_per_bar.max(1) as f64 * spb * rate as f64).round() as u64;
-        }
-        if end > out.total_frames() {
-            let clip = stagedeck_engine::Clip::new(end - 1, Arc::new(vec![0.0f32]), 0, 0);
-            out.tracks.push(Track::with_clips("silencio", rate, 1, vec![clip], &[], 1.0));
-        }
-        let total_secs = out.total_frames() as f64 / rate as f64;
-        let last_beat = map.beat_at_time(total_secs).ceil() as usize + 1;
-        // El metrónomo también marca los compases de silencio del principio (cuenta de entrada).
-        let lead_beats = song.lead_bars as usize * song.beats_per_bar.max(1) as usize;
-        let mut beats: Vec<u64> =
-            (0..lead_beats).map(|b| (b as f64 * map.lead() / lead_beats as f64 * rate as f64).round() as u64).collect();
-        beats.extend((0..=last_beat).map(|b| (map.time_at_beat(b as f64) * rate as f64).round() as u64));
-        out.click = Some(Click {
-            bpm: song.bpm.max(1.0),
-            out: self.lib.audio.click_out.max(1) - 1,
-            gain: self.lib.audio.click_gain,
-            beats_per_bar: song.beats_per_bar.max(1),
-            beats: Some(Arc::new(beats)),
-        });
+        stagedeck_render::finish_song(&mut out, song, map, rate, self.lib.audio.click_out.max(1) - 1, self.lib.audio.click_gain);
         Some(out)
     }
 
