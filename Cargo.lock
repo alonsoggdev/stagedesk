@@ -3720,7 +3720,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stagedeck"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "anyhow",
  "eframe",
@@ -3736,7 +3736,7 @@ dependencies = [
 
 [[package]]
 name = "stagedeck-audiotest"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "anyhow",
  "clap",
@@ -3746,7 +3746,7 @@ dependencies = [
 
 [[package]]
 name = "stagedeck-engine"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "anyhow",
  "cpal",
@@ -3758,14 +3758,14 @@ dependencies = [
 
 [[package]]
 name = "stagedeck-mcp"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "stagedeck-practice"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "eframe",
  "jni 0.21.1",
@@ -3777,7 +3777,7 @@ dependencies = [
 
 [[package]]
 name = "stagedeck-project"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "anyhow",
  "serde",
@@ -3787,7 +3787,7 @@ dependencies = [
 
 [[package]]
 name = "stagedeck-render"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "stagedeck-engine",
  "stagedeck-project",
@@ -3795,7 +3795,7 @@ dependencies = [
 
 [[package]]
 name = "stagedeck-updater"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "serde_json",
  "sha2",
@@ -3805,7 +3805,7 @@ dependencies = [
 
 [[package]]
 name = "stagedeck-xair"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "anyhow",
 ]

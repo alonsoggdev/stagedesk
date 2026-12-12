@@ -137,12 +137,8 @@ aviso de «está dañado»**, porque macOS solo lo pone a lo que descargas con e
 
 **Preparación (una sola vez):**
 1. Instala a mano la primera versión con actualizaciones (la `0.5.0` en adelante), como siempre.
-2. El repositorio es privado, así que la app necesita un *token* de solo lectura. En GitHub: tu foto ▸ Settings ▸
-   Developer settings ▸ Personal access tokens ▸ **Fine-grained tokens** ▸ Generate new token. Resource owner: tu
-   usuario · Repository access: *Only select repositories* ▸ `stagedesk` · Repository permissions ▸
-   **Contents: Read-only** · caducidad a tu gusto. Copia el token.
-3. En la app: **Actualizaciones ▸ Ajustes de actualización ▸ Token** y pégalo. Se guarda solo en tu Mac
-   (`~/StageDeck/actualizaciones.json`, legible solo por tu usuario). Si caduca, la app te lo dirá.
+2. No hace falta token: el repositorio es público. La app busca versiones nuevas sola (se puede apagar en
+   **Actualizaciones ▸ Ajustes de actualización**). El campo del token solo sirve para un repositorio privado.
 
 **Publicar una versión (lo haces tú, o me lo pides):** sube la versión en `Cargo.toml` y crea y sube la etiqueta:
 ```sh

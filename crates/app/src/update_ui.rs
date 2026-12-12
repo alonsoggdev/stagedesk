@@ -225,12 +225,12 @@ impl App {
                 Msg::Downloaded(Err(e)) => self.upd.status = UpStatus::Error(e),
             }
         }
-        // Búsqueda automática: poco después de arrancar y cada 6 horas, si hay token y no se está tocando.
+        // Búsqueda automática: poco después de arrancar y cada 6 horas, si no se está tocando.
         let due = match self.upd.last_check {
             None => self.upd.started.elapsed() > Duration::from_secs(15),
             Some(t) => t.elapsed() > CHECK_EVERY,
         };
-        if due && self.upd.settings.auto_check && !self.upd.settings.token.is_empty() && !self.upd.busy() && !self.in_live() {
+        if due && self.upd.settings.auto_check && !self.upd.busy() && !self.in_live() {
             if !matches!(self.upd.status, UpStatus::Available(_) | UpStatus::Ready { .. }) {
                 self.upd_start_check(ctx);
             } else {
@@ -324,14 +324,14 @@ impl App {
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Token de GitHub (solo lectura)");
+                    ui.label("Token de GitHub (opcional)");
                     let r = ui.add(egui::TextEdit::singleline(&mut self.upd.token_edit).password(true).desired_width(260.0));
                     if r.lost_focus() && self.upd.token_edit != self.upd.settings.token {
                         self.upd.settings.token = self.upd.token_edit.trim().to_string();
                         save_cfg = true;
                     }
                 });
-                ui.label(RichText::new("El repositorio es privado: la app necesita un token con permiso de lectura («Contents: Read-only») sobre él. Se guarda solo en este ordenador, en ~/StageDeck/actualizaciones.json.").weak().small());
+                ui.label(RichText::new("No hace falta token: las descargas son públicas. Solo si usas un repositorio privado; se guarda en este ordenador, en StageDeck/actualizaciones.json.").weak().small());
                 save_cfg |= ui.checkbox(&mut self.upd.settings.auto_check, "Avisarme cuando haya una versión nueva").changed();
                 save_cfg |= ui.checkbox(&mut self.upd.settings.include_prereleases, "Incluir versiones de prueba").changed();
             });
