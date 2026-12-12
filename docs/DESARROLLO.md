@@ -216,3 +216,4 @@ Código en `crates/practice`. Vista previa en el ordenador: `cargo run -p staged
 APK: `rustup target add aarch64-linux-android` (una vez) y `python scripts/build-android.py` (necesita SDK, NDK y JDK;
 en Windows usa los de Unity si no hay variables de entorno). El APK queda en `dist/`.
 La clave de firma se crea en `~/.stagedeck/android.keystore`: hay que conservarla para poder actualizar la app.
+Para subirla a la Release: `scripts/release-mac.sh --apk ruta/al/StageDeck-practica-android.apk`.

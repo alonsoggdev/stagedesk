@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
 # Compila StageDeck en este Mac (Apple Silicon), empaqueta y publica la Release en GitHub.
-# Uso:  scripts/release-mac.sh [--solo-compilar]
+# Uso:  scripts/release-mac.sh [--solo-compilar] [--apk ruta/al/archivo.apk]
+# --apk sube además la app de Android (se compila aparte con scripts/build-android.py).
 # Requisitos: Rust (rustup), gh (brew install gh && gh auth login), Xcode command line tools.
 set -euo pipefail
+APK="" SOLO=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --solo-compilar) SOLO=1 ;;
+    --apk) [ -f "${2:-}" ] || { echo "No existe el APK: ${2:-(sin ruta)}"; exit 1; }
+           APK="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift ;;
+    *) echo "Opción no reconocida: $1"; exit 1 ;;
+  esac
+  shift
+done
 cd "$(dirname "$0")/.."
 
 V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
@@ -10,7 +21,7 @@ TAG="v$V"
 NAME="macos-arm64"
 echo "== StageDeck $V =="
 
-if [ "${1:-}" != "--solo-compilar" ]; then
+if [ -z "$SOLO" ]; then
   [ -z "$(git status --porcelain)" ] || { echo "Hay cambios sin commitear: haz commit antes de publicar."; exit 1; }
   if git rev-parse "$TAG" >/dev/null 2>&1; then
     [ "$(git rev-parse "$TAG^{commit}")" = "$(git rev-parse HEAD)" ] || { echo "El tag $TAG ya existe en otro commit."; exit 1; }
@@ -39,9 +50,14 @@ codesign --force --sign - dist/pkg/stagedeck-mcp
 ditto -c -k --keepParent dist/pkg/StageDeck.app "dist/StageDeck-$NAME.zip"
 hdiutil create -volname StageDeck -srcfolder dist/pkg/StageDeck.app -ov -format UDZO "dist/StageDeck-$NAME.dmg"
 rm -rf dist/pkg
-(cd dist && shasum -a 256 "StageDeck-$NAME.zip" "StageDeck-$NAME.dmg" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+FILES=("StageDeck-$NAME.zip" "StageDeck-$NAME.dmg")
+if [ -n "$APK" ]; then
+  cp "$APK" dist/StageDeck-practica-android.apk
+  FILES+=("StageDeck-practica-android.apk")
+fi
+(cd dist && shasum -a 256 "${FILES[@]}" > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
-if [ "${1:-}" = "--solo-compilar" ]; then
+if [ -n "$SOLO" ]; then
   echo "Listo en dist/ (sin publicar)."
   exit 0
 fi
@@ -52,10 +68,11 @@ git symbolic-ref -q HEAD >/dev/null && git push origin HEAD || true
 git push origin "$TAG"
 PRE=""
 case "$TAG" in *-*) PRE="--prerelease";; esac
+ASSETS=(dist/SHA256SUMS.txt)
+for f in "${FILES[@]}"; do ASSETS+=("dist/$f"); done
 if gh release view "$TAG" >/dev/null 2>&1; then
-  gh release upload "$TAG" dist/StageDeck-$NAME.zip dist/StageDeck-$NAME.dmg dist/SHA256SUMS.txt --clobber
+  gh release upload "$TAG" "${ASSETS[@]}" --clobber
 else
-  gh release create "$TAG" dist/StageDeck-$NAME.zip dist/StageDeck-$NAME.dmg dist/SHA256SUMS.txt \
-    --title "StageDeck $V" --generate-notes $PRE
+  gh release create "$TAG" "${ASSETS[@]}" --title "StageDeck $V" --generate-notes $PRE
 fi
 echo "Publicada: $(gh release view "$TAG" --json url -q .url)"
