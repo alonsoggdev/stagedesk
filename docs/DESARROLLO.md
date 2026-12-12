@@ -217,3 +217,12 @@ APK: `rustup target add aarch64-linux-android` (una vez) y `python scripts/build
 en Windows usa los de Unity si no hay variables de entorno). El APK queda en `dist/`.
 La clave de firma se crea en `~/.stagedeck/android.keystore`: hay que conservarla para poder actualizar la app.
 Para subirla a la Release: `scripts/release-mac.sh --apk ruta/al/StageDeck-practica-android.apk`.
+
+## Instalador de Windows (desde el Mac)
+
+`scripts/release-mac.sh` compila también para Windows y genera el instalador. Una vez:
+
+```sh
+brew install mingw-w64 makensis
+rustup target add x86_64-pc-windows-gnu
+```

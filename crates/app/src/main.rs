@@ -1,4 +1,6 @@
 //! StageDeck — fase 2: banco de canciones y reproducción.
+// En Windows la versión publicada no abre una consola detrás de la ventana.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod api;
 mod arrange;

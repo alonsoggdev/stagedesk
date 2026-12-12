@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compila StageDeck en este Mac (Apple Silicon), empaqueta y publica la Release en GitHub.
+# Compila StageDeck en este Mac (Apple Silicon) para Mac y Windows, empaqueta y publica la Release en GitHub.
 # Uso:  scripts/release-mac.sh [--solo-compilar] [--apk ruta/al/archivo.apk]
 # --apk sube además la app de Android (se compila aparte con scripts/build-android.py).
 # Requisitos: Rust (rustup), gh (brew install gh && gh auth login), Xcode command line tools.
@@ -59,6 +59,19 @@ if [ -n "$APK" ]; then
   cp "$APK" dist/StageDeck-practica-android.apk
   FILES+=("StageDeck-practica-android.apk")
 fi
+echo "== Windows =="
+# Compilación cruzada desde el Mac: brew install mingw-w64 makensis && rustup target add x86_64-pc-windows-gnu
+WT=x86_64-pc-windows-gnu
+CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true \
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-args=-static" \
+CXXSTDLIB_x86_64_pc_windows_gnu="static:-bundle=stdc++" \
+  cargo build --release --target $WT -p stagedeck -p stagedeck-mcp -p stagedeck-audiotest
+WBIN="$PWD/target/$WT/release"
+zip -j -q dist/stagedeck-windows-x64.zip "$WBIN/stagedeck.exe" "$WBIN/stagedeck-mcp.exe" "$WBIN/stagedeck-audiotest.exe"
+LC_ALL=en_US.UTF-8 makensis -V2 -DVERSION="$V" -DBIN="$WBIN" -DOUT="$PWD/dist/StageDeck-windows-x64-setup.exe" packaging/windows/installer.nsi
+FILES+=("stagedeck-windows-x64.zip" "StageDeck-windows-x64-setup.exe")
+
 (cd dist && shasum -a 256 "${FILES[@]}" > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
 if [ -n "$SOLO" ]; then
