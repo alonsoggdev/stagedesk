@@ -2,7 +2,6 @@
 //! nunca mientras suena.
 
 use eframe::egui;
-use stagedeck_engine::stretch::render_warped;
 use stagedeck_project::{ClipDef, TempoMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -41,28 +40,7 @@ pub fn spawn(
 ) {
     std::thread::spawn(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let bpm0 = map.bpm0();
-            let ch = channels.max(1);
-            let frames = data.len() / ch;
-            let a = ((run.src_beat * 60.0 / bpm0 * rate as f64).round() as usize).min(frames);
-            let b = (((run.src_beat + run.len_beats) * 60.0 / bpm0 * rate as f64).round() as usize).min(frames);
-            let slice = &data[a * ch..b.max(a) * ch];
-            let secs = slice.len() as f64 / ch as f64 / rate as f64;
-            if secs <= 0.0 {
-                return Arc::new(Vec::new());
-            }
-            let t0 = map.time_at_beat(run.pos_beat);
-            let mut knots: Vec<(f64, f64)> = Vec::new();
-            let mut beat = 0.0;
-            while beat < run.len_beats {
-                let src = beat * 60.0 / bpm0;
-                if src < secs - 1e-6 {
-                    knots.push((map.time_at_beat(run.pos_beat + beat) - t0, src));
-                }
-                beat += 0.25;
-            }
-            knots.push((map.time_at_beat(run.pos_beat + run.len_beats) - t0, secs));
-            Arc::new(render_warped(slice, ch, rate, &knots))
+            Arc::new(stagedeck_render::warp_run(&data, channels, rate, &run, &map))
         }))
         .map_err(|_| "el estirado falló".to_string());
         let _ = tx.send(Done { key, result });

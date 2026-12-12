@@ -3706,6 +3706,7 @@ dependencies = [
  "serde_json",
  "stagedeck-engine",
  "stagedeck-project",
+ "stagedeck-render",
  "stagedeck-updater",
  "stagedeck-xair",
 ]
@@ -3747,6 +3748,14 @@ dependencies = [
  "serde",
  "serde_json",
  "zip",
+]
+
+[[package]]
+name = "stagedeck-render"
+version = "0.5.10"
+dependencies = [
+ "stagedeck-engine",
+ "stagedeck-project",
 ]
 
 [[package]]

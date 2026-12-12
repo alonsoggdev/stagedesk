@@ -192,6 +192,8 @@ pub struct Shared {
     pub playing: AtomicBool,
     pub looping: AtomicBool,
     pub click_on: AtomicBool,
+    /// Saca el clic también por el canal siguiente (para oírlo en los dos auriculares).
+    pub click_both: AtomicBool,
     /// Posición pedida en fotogramas, o -1 si no hay petición.
     pub seek: AtomicI64,
     pub pos: AtomicU64,
@@ -220,6 +222,7 @@ impl Shared {
             playing: AtomicBool::new(playing),
             looping: AtomicBool::new(looping),
             click_on: AtomicBool::new(true),
+            click_both: AtomicBool::new(false),
             seek: AtomicI64::new(-1),
             pos: AtomicU64::new(0),
             finished: AtomicBool::new(false),
@@ -403,6 +406,7 @@ impl Mixer {
         }
         let looping = self.sh.looping.load(Relaxed);
         let click_on = self.sh.click_on.load(Relaxed);
+        let click_both = self.sh.click_both.load(Relaxed);
 
         let mut done = 0usize;
         while done < n {
@@ -432,6 +436,7 @@ impl Mixer {
                 self.pos,
                 seg,
                 click_on,
+                click_both,
             );
             if let Some(secs) = self.tone_secs {
                 for f in 0..seg {
@@ -524,6 +529,7 @@ fn mix_segment(
     p0: u64,
     len: usize,
     click_on: bool,
+    click_both: bool,
 ) {
     let end = p0 + len as u64;
     for (ii, item) in program.items.iter().enumerate() {
@@ -582,6 +588,9 @@ fn mix_segment(
                         v *= gbuf[(g - lo) as usize];
                     }
                     out[(g - p0) as usize * nch + c.out] += v;
+                    if click_both && c.out + 1 < nch {
+                        out[(g - p0) as usize * nch + c.out + 1] += v;
+                    }
                 }
             }
         }
