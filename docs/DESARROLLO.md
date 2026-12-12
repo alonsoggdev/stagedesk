@@ -209,3 +209,10 @@ Se compila en el propio Mac, sin depender de GitHub Actions:
 
 Requisitos: Rust, `gh` (`brew install gh && gh auth login`) y las herramientas de línea de comandos de Xcode.
 Solo se publica el paquete de macOS.
+
+## App de práctica para Android
+
+Código en `crates/practice`. Vista previa en el ordenador: `cargo run -p stagedeck-practice`.
+APK: `rustup target add aarch64-linux-android` (una vez) y `python scripts/build-android.py` (necesita SDK, NDK y JDK;
+en Windows usa los de Unity si no hay variables de entorno). El APK queda en `dist/`.
+La clave de firma se crea en `~/.stagedeck/android.keystore`: hay que conservarla para poder actualizar la app.
