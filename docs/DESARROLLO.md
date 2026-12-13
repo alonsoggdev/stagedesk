@@ -222,3 +222,5 @@ Para subirla a la Release: `scripts/release-mac.sh --apk ruta/al/StageDeck-pract
 brew install mingw-w64 makensis
 rustup target add x86_64-pc-windows-gnu
 ```
+El APK que se descarga desde el README es `descargas/StageDeck-practica-android.apk`: al publicar una versión
+nueva de la app de Android, cópialo ahí desde `dist/` y haz commit.

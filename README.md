@@ -49,10 +49,21 @@ La versión de móvil sirve para ensayar: escuchas las canciones, silencias tu i
 o las pones más despacio. Suena por el altavoz o los auriculares del móvil. No controla la mesa.
 Todavía está en pruebas. Necesita Android 8 o posterior.
 
-1. Pide el archivo **StageDeck-practica-android.apk** y ábrelo en el móvil.
-2. Si el móvil avisa de que no puede instalar apps desconocidas, pulsa **Ajustes**, activa el permiso
-   y vuelve atrás.
-3. Pulsa **Instalar**.
+1. Abre esta página **desde el móvil** y pulsa este enlace:
+   [descargar StageDeck para Android](https://github.com/alonsoggdev/stagedesk/raw/main/descargas/StageDeck-practica-android.apk).
+2. Cuando termine la descarga, pulsa **Abrir** (o busca el archivo en la carpeta **Descargas** y tócalo).
+3. Si el móvil avisa de que no puede instalar aplicaciones desconocidas, pulsa **Ajustes**, activa
+   **Permitir de esta fuente** y vuelve atrás.
+4. Pulsa **Instalar**. Si Play Protect avisa de que no conoce al desarrollador, pulsa **Instalar de todas formas**.
+
+Para actualizarla, repite los mismos pasos: se instala encima y no se pierde el proyecto importado.
+
+### Primer uso
+
+1. Pasa al móvil el archivo del proyecto (el que se exporta desde el ordenador, mira más abajo): por Google
+   Drive, por cable o por donde prefieras.
+2. Abre StageDeck, pulsa **Importar proyecto** y elige ese archivo.
+3. Toca una canción y dale a reproducir. Con **M** silencias una pista y con **S** escuchas solo esa.
 
 ## Pasar las canciones a otro aparato
 
