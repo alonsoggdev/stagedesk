@@ -12,6 +12,11 @@ def exe(name):
 
 tmp = tempfile.mkdtemp(prefix='sd-e2e-')
 env = dict(os.environ, USERPROFILE=tmp, HOME=tmp)
+# La app de prueba NUNCA debe hablar con una mesa de verdad (las pruebas mueven faders): se le pone una
+# dirección donde no hay nadie, así se queda «buscando» aunque haya una XR18 en la red.
+os.makedirs(os.path.join(tmp, 'StageDeck'), exist_ok=True)
+with open(os.path.join(tmp, 'StageDeck', 'biblioteca.json'), 'w', encoding='utf-8') as f:
+    json.dump({'xr18': {'enabled': True, 'ip': '127.0.0.1', 'port': 9}}, f)
 subprocess.run([exe('stagedeck-audiotest'), 'gen-stems', os.path.join(tmp, 'stems'), '--seconds', '20'], check=True, capture_output=True)
 
 app = subprocess.Popen([exe('stagedeck'), '--headless'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -73,11 +78,11 @@ try:
     err, r = tool('create_song', {'name': 'Tema E2E', 'bpm': 120})
     check('create_song', not err and r['id'] >= 1, str(r))
     sid = r['id']
-    err, r = tool('add_stems', {'song_id': sid, 'paths': [tmp + r'\stems\1-bombo.wav', tmp + r'\stems\4-sintes.wav']})
+    err, r = tool('add_stems', {'song_id': sid, 'paths': [os.path.join(tmp, 'stems', '1-bombo.wav'), os.path.join(tmp, 'stems', '4-sintes.wav')]})
     check('add_stems', not err and r['tracks'] == 2, str(r))
     err, r = tool('add_stems', {'song_id': sid, 'paths': ['relativa.wav']})
     check('add_stems rechaza ruta relativa', err and 'absoluta' in r, str(r))
-    err, r = tool('add_stems', {'song_id': sid, 'paths': [tmp + r'\no-existe.wav']})
+    err, r = tool('add_stems', {'song_id': sid, 'paths': [os.path.join(tmp, 'no-existe.wav')]})
     check('add_stems rechaza archivo inexistente', err, str(r))
 
     err, song = tool('get_song', {'id': sid})
@@ -116,6 +121,8 @@ try:
 
     # mesa: sin conexión y +48 V bloqueado
     err, r = tool('xr18_status')
+    if not err and r['status'] == 'Connected':
+        raise SystemExit('PARADA: la app de prueba se ha conectado a una mesa real; no se sigue para no tocarla')
     check('xr18_status', not err and r['status'] in ('Searching', 'Off'), str(r))
     err, r = tool('xr18_set', {'changes': [{'address': '/headamp/01/phantom', 'value': 1}]})
     check('+48 V bloqueado', err and '+48' in r, str(r))
