@@ -126,6 +126,7 @@ pub fn segment(ui: &mut egui::Ui, active: bool, text: &str, accent: Color32, on_
 }
 
 /// Pestaña de dos líneas: nombre grande y, debajo y en pequeño, la etiqueta fija (p. ej. «Bus 1»).
+#[allow(dead_code)]
 pub fn segment2(ui: &mut egui::Ui, active: bool, name: &str, label: &str, accent: Color32, on_accent: Color32, tip: &str) -> bool {
     let (fill, color, small) = if active { (accent, on_accent, on_accent) } else { (Color32::TRANSPARENT, TEXT, MUTED) };
     let mut job = egui::text::LayoutJob::default();

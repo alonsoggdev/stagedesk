@@ -148,6 +148,19 @@ fn la_interfaz_se_dibuja_en_todas_las_pantallas_sin_bloquearse() {
                 h.app.mix_view = v;
                 h.frames(6, "vista de la mesa");
             }
+            h.app.mix_sends = Some(2);
+            h.frames(6, "envíos en los faders");
+            h.app.mix_sends = None;
+            for pg in mixer_ui::MixPage::ALL {
+                h.app.mixui.page = pg;
+                h.frames(8, "página de la mesa");
+            }
+            for c in [mixer_ui::MixConfirm::Load(1), mixer_ui::MixConfirm::Save(2, "x".into()), mixer_ui::MixConfirm::Delete(3), mixer_ui::MixConfirm::UsbFromInputs] {
+                h.app.mixui.confirm = Some(c);
+                h.frames(4, "confirmación de la mesa");
+            }
+            h.app.mixui.confirm = None;
+            h.app.mixui.page = mixer_ui::MixPage::Mixer;
             h.app.mix_view = mixer_ui::MixView::Channels;
             h.app.mode = Mode::Edit;
 

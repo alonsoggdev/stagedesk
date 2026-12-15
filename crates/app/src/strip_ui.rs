@@ -374,7 +374,7 @@ pub const FX_TYPES: [&str; 59] = [
     "EXC2", "EXC", "IMG", "EDI", "SON", "AMP2", "AMP", "DRV", "PIT2", "PIT",
 ];
 
-fn fx_ui(ui: &mut egui::Ui, m: &XMixer, slot: &mut usize) {
+pub(crate) fn fx_ui(ui: &mut egui::Ui, m: &XMixer, slot: &mut usize) {
     ui.horizontal(|ui| {
         for f in 1..=xp::NUM_FX {
             ui.selectable_value(slot, f, format!("FX {f}"));

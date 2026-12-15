@@ -74,7 +74,10 @@ ni del directo sin que el usuario lo haya pedido; nunca cambies el +48 V (la app
 MESA XR18\n\
 - xr18_strip resume una tira; xr18_set_fader / xr18_mute / xr18_pan usan unidades humanas (dB, true/false, -100..100).\n\
 - xr18_get / xr18_set trabajan con direcciones OSC crudas, por ejemplo /ch/01/mix/fader (0..1; 0.75 = 0 dB), \
-/ch/01/mix/on (1 = suena, 0 = silenciado), /ch/01/eq/2/g, /bus/1/mix/fader, /dca/1/fader, /config/mute/1.";
+/ch/01/mix/on (1 = suena, 0 = silenciado), /ch/01/eq/2/g, /bus/1/mix/fader, /dca/1/fader, /config/mute/1.\n\
+- Ruteo: /ch/NN/config/insrc (0-15 = entrada 1-16, 16-17 = Aux L/R, 18-35 = USB 1-18) y /routing/usb/NN, /routing/aux/NN \
+(0-15 = entrada 1-16, 16-17 Aux, 18-25 FX 1L-4R, 26-31 Bus 1-6, 32-35 envío FX 1-4, 36-37 Main L/R). Van como enteros.\n\
+- Los snapshots de la mesa (cargar, guardar, borrar) se manejan SOLO con xr18_snapshot, nunca con xr18_set.";
 
 pub fn all() -> Vec<Tool> {
     let song_doc = "Campos de la canción: name (texto), bpm (tempo original de los stems, 20-300), beats_per_bar (1-16), click_on (bool), lead_bars y tail_bars (compases de silencio al principio y al final, 0-64), \
@@ -146,6 +149,11 @@ tempo[{beat, bpm, ramp (bool: true = cambio gradual desde el punto anterior hast
         t("xr18_strip", "Resumen legible de una tira de la mesa: nombre, mute, fader en dB, panorama, ganancia de previo, +48 V, EQ/puerta/compresor activos y envíos.", schema(strip_props(), &["kind"]), true, false),
         t("xr18_get", "Lee parámetros OSC crudos de la mesa por dirección (por ejemplo /ch/01/mix/fader). Los valores aún no leídos salen null y se piden a la mesa.", schema(vec![("addresses", list("Direcciones OSC", text("Dirección OSC")))], &["addresses"]), true, false),
         t("xr18_set", "Cambia parámetros OSC crudos de la mesa: changes=[{address, value}]. Floats 0..1 para faders y mandos (0.75 = 0 dB), enteros para interruptores y enumeraciones, texto para nombres. Máximo 400 cambios. ¡Afecta a una mesa real!", schema(vec![("changes", list("Cambios", object("{address, value}")))], &["changes"]), false, false),
+        t("xr18_snapshot", "Snapshots de la propia mesa XR18 (huecos 1-64): list (nombres y el cargado ahora), load (carga uno: cambia TODA la mesa), save (guarda el estado actual en un hueco, sobrescribiendo; name opcional), rename o delete. Confirma con el usuario antes de load, save sobre un hueco ocupado o delete.", schema(vec![
+            ("action", choice("Acción", &["list", "load", "save", "rename", "delete"])),
+            ("slot", int("Hueco 1-64")),
+            ("name", text("Nombre (save / rename)")),
+        ], &["action"]), false, false),
         t("xr18_set_fader", "Pone el fader de una tira en dB (-90 a +10; -90 = silencio).", {
             let mut p = strip_props();
             p.push(("db", num("Nivel en dB")));

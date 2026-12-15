@@ -104,10 +104,72 @@ pub fn expects_int(addr: &str) -> bool {
         return true;
     }
     addr.ends_with("/type") // tipo de banda de EQ y de efecto
+        || addr.starts_with("/routing/") // fuentes de las salidas (enumeraciones)
+        || is_snap_command(addr)
+        || addr == "/-snap/index"
         || addr.starts_with("/config/mute/")
         || addr.ends_with("/grp/dca")
         || addr.ends_with("/grp/mute")
         || (addr.starts_with("/dca/") && addr.ends_with("/on"))
+}
+
+// ------------------------------------------------------------------ snapshots y ruteo
+
+/// Huecos de snapshot de la mesa (1..=64).
+pub const NUM_SNAPS: usize = 64;
+
+/// Órdenes de snapshot: se envían una sola vez con un entero (el hueco) y nunca se «comprueban»
+/// leyéndolas de vuelta, porque no son parámetros sino acciones.
+pub fn is_snap_command(addr: &str) -> bool {
+    matches!(addr, "/-snap/load" | "/-snap/save" | "/-snap/delete")
+}
+
+pub fn snap_name_addr(n: usize) -> String {
+    format!("/-snap/{n:02}/name")
+}
+
+/// Fuentes posibles de un canal de entrada (`/ch/NN/config/insrc`).
+pub fn insrc_label(v: i32) -> String {
+    match v {
+        0..=15 => format!("In {}", v + 1),
+        16 => "Aux L".into(),
+        17 => "Aux R".into(),
+        18..=35 => format!("USB {}", v - 17),
+        _ => format!("? ({v})"),
+    }
+}
+pub const INSRC_COUNT: i32 = 36;
+
+/// Fuentes posibles de una salida USB o auxiliar (`/routing/usb/NN`, `/routing/aux/NN`).
+pub fn out_src_label(v: i32) -> String {
+    match v {
+        0..=15 => format!("In {}", v + 1),
+        16 => "Aux L".into(),
+        17 => "Aux R".into(),
+        18..=25 => format!("FX {}{}", (v - 18) / 2 + 1, if v % 2 == 0 { "L" } else { "R" }),
+        26..=31 => format!("Bus {}", v - 25),
+        32..=35 => format!("Envío FX {}", v - 31),
+        36 => "Main L".into(),
+        37 => "Main R".into(),
+        _ => format!("? ({v})"),
+    }
+}
+pub const OUT_SRC_COUNT: i32 = 38;
+
+pub const NUM_USB: usize = 18;
+pub const NUM_AUX_OUT: usize = 6;
+
+pub fn routing_addresses() -> Vec<String> {
+    let mut v: Vec<String> = (1..=NUM_USB).map(|n| format!("/routing/usb/{n:02}")).collect();
+    v.extend((1..=NUM_AUX_OUT).map(|n| format!("/routing/aux/{n:02}")));
+    v.extend((1..=2).map(|n| format!("/routing/main/{n:02}")));
+    v
+}
+
+pub fn snap_addresses() -> Vec<String> {
+    let mut v = vec!["/-snap/index".to_string(), "/-snap/name".to_string()];
+    v.extend((1..=NUM_SNAPS).map(snap_name_addr));
+    v
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -255,6 +317,8 @@ pub fn state_addresses() -> Vec<String> {
             v.push(format!("/fx/{f}/par/{p:02}"));
         }
     }
+    v.extend(routing_addresses());
+    v.extend(snap_addresses());
     v
 }
 
@@ -305,6 +369,27 @@ mod tests {
         for a in ["/ch/01/mix/fader", "/ch/01/eq/2/g", "/headamp/01/gain", "/dca/1/fader", "/fx/1/par/03", "/ch/01/dyn/knee"] {
             assert!(!expects_int(a), "{a}");
         }
+    }
+
+    #[test]
+    fn ruteo_y_snapshots_van_como_enteros() {
+        // Si se mandan como flotantes, la mesa los lee como un entero enorme y los recorta al máximo.
+        for a in ["/routing/usb/01", "/routing/aux/06", "/routing/main/02", "/-snap/load", "/-snap/save", "/-snap/delete", "/-snap/index"] {
+            assert!(expects_int(a), "{a}");
+        }
+        assert!(!expects_int("/-snap/03/name"));
+        assert!(is_snap_command("/-snap/load") && !is_snap_command("/-snap/01/name"));
+    }
+
+    #[test]
+    fn etiquetas_de_fuentes() {
+        assert_eq!(insrc_label(7), "In 8");
+        assert_eq!(insrc_label(18), "USB 1");
+        assert_eq!(insrc_label(35), "USB 18");
+        assert_eq!(out_src_label(0), "In 1");
+        assert_eq!(out_src_label(19), "FX 1R");
+        assert_eq!(out_src_label(26), "Bus 1");
+        assert_eq!(out_src_label(37), "Main R");
     }
 
     #[test]

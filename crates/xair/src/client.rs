@@ -147,6 +147,9 @@ enum Cmd {
     /// Muchos cambios seguidos (cargar una escena): se envían a ritmo moderado y se comprueban.
     Bulk(Vec<(String, Arg)>),
     Query(Vec<String>),
+    /// Orden (cargar, guardar o borrar snapshot): se envía una sola vez, sin guardarla en el estado ni
+    /// comprobarla. `resync` = después hay que volver a leer toda la mesa (al cargar un snapshot).
+    Command(String, Arg, bool),
     Config(Config),
     Stop,
 }
@@ -176,6 +179,11 @@ impl Mixer {
 
     /// Cambia un parámetro: se refleja al instante en el estado local y se envía a la mesa.
     pub fn set(&self, addr: &str, arg: Arg) {
+        if crate::params::is_snap_command(addr) {
+            // Una orden no es un parámetro: no se guarda ni se reenvía.
+            self.command(addr, arg);
+            return;
+        }
         if let Ok(mut s) = self.shared.lock() {
             s.params.insert(addr.to_string(), arg.clone());
             s.generation += 1;
@@ -207,6 +215,41 @@ impl Mixer {
             s.bulk_left = items.len();
         }
         let _ = self.cmd.send(Cmd::Bulk(items));
+    }
+
+    /// Envía una orden una sola vez (sin comprobarla ni reenviarla). Para cargar un snapshot usa
+    /// `snap_load`, que además vuelve a leer la mesa.
+    pub fn command(&self, addr: &str, arg: Arg) {
+        let resync = addr == "/-snap/load";
+        let _ = self.cmd.send(Cmd::Command(addr.to_string(), arg, resync));
+    }
+
+    /// Carga el snapshot `n` (1..=64) y vuelve a leer toda la mesa.
+    pub fn snap_load(&self, n: usize) {
+        self.command("/-snap/load", Arg::I(n as i32));
+    }
+
+    /// Guarda el estado actual de la mesa en el hueco `n` (1..=64) con este nombre.
+    pub fn snap_save(&self, n: usize, name: &str) {
+        self.command("/-snap/save", Arg::I(n as i32));
+        // El nombre se pone después de guardar (y se comprueba como cualquier parámetro).
+        self.set_str(&crate::params::snap_name_addr(n), name);
+        self.query(vec!["/-snap/index".into(), "/-snap/name".into()]);
+    }
+
+    /// Borra el snapshot `n`.
+    pub fn snap_delete(&self, n: usize) {
+        self.command("/-snap/delete", Arg::I(n as i32));
+        if let Ok(mut s) = self.shared.lock() {
+            s.params.insert(crate::params::snap_name_addr(n), Arg::S(String::new()));
+            s.generation += 1;
+        }
+        self.query(vec![crate::params::snap_name_addr(n), "/-snap/index".into()]);
+    }
+
+    /// Cambia el nombre del snapshot `n` sin tocar su contenido.
+    pub fn snap_rename(&self, n: usize, name: &str) {
+        self.set_str(&crate::params::snap_name_addr(n), name);
     }
 
     /// Pide a la mesa el valor de estas direcciones (la respuesta llega sola al estado).
@@ -323,6 +366,8 @@ fn run(
     let mut bulk: VecDeque<(String, Arg)> = VecDeque::new();
     let mut sync_cursor = 0usize;
     let mut last_bg = Instant::now();
+    // Tras cargar un snapshot: cuándo volver a leer toda la mesa.
+    let mut resync_at: Option<Instant> = None;
 
     macro_rules! send_to {
         ($addr:expr, $msg:expr) => {{
@@ -375,6 +420,20 @@ fn run(
                     }
                 }
                 Ok(Cmd::Query(v)) => queue.extend(v),
+                Ok(Cmd::Command(addr, arg, resync)) => {
+                    if status == Status::Connected {
+                        send_to!(target, Msg::new(addr, vec![arg]));
+                        if resync {
+                            // Lo que quedara por comprobar o por enviar ya no vale: manda el snapshot.
+                            pending.clear();
+                            bulk.clear();
+                            if let Ok(mut s) = shared.lock() {
+                                s.bulk_left = 0;
+                            }
+                            resync_at = Some(Instant::now() + Duration::from_millis(500));
+                        }
+                    }
+                }
                 Ok(Cmd::Config(c)) => {
                     cfg = c;
                     target = resolve(&cfg.ip, cfg.port);
@@ -542,6 +601,14 @@ fn run(
                     send_to!(target, Msg::new("/meters", args));
                 }
                 publish(status, target, meter_variant, &shared);
+            }
+            if resync_at.is_some_and(|t| now >= t) {
+                resync_at = None;
+                queue = sync_list.iter().cloned().collect();
+                if let Ok(mut s) = shared.lock() {
+                    s.sync_total = queue.len();
+                    s.sync_left = queue.len();
+                }
             }
             // Comprobación de los cambios enviados: se lee el valor de vuelta y se reenvía si no coincide.
             // Carga masiva (escena): se envía a ritmo moderado y cada cambio entra en la comprobación.
@@ -835,6 +902,28 @@ mod tests {
         }
         wait("termina el envío", || mix.state().bulk_left == 0);
         assert!(mix.state().resends >= 1, "debió reenviar lo perdido");
+    }
+
+    #[test]
+    fn las_ordenes_de_snapshot_van_una_vez_como_entero_y_se_relee_la_mesa() {
+        let fake = FakeMixer::start();
+        fake.set("/ch/01/mix/fader", Arg::F(0.2));
+        let mix = client(&fake, vec!["/ch/01/mix/fader".into()]);
+        wait("conexión", || mix.status() == Status::Connected);
+        wait("estado", || mix.get_f32("/ch/01/mix/fader") == Some(0.2));
+        // La «mesa» cambia al cargar el snapshot.
+        fake.set("/ch/01/mix/fader", Arg::F(0.6));
+        mix.snap_load(3);
+        wait("relee tras cargar", || mix.get_f32("/ch/01/mix/fader") == Some(0.6));
+        std::thread::sleep(Duration::from_millis(900));
+        let loads: Vec<Msg> = fake.got.lock().unwrap().iter().filter(|m| m.addr == "/-snap/load").cloned().collect();
+        assert_eq!(loads.len(), 1, "la orden se manda una sola vez: {loads:?}");
+        assert_eq!(loads[0].args, vec![Arg::I(3)], "y como entero");
+        assert_eq!(mix.get("/-snap/load"), None, "una orden no se guarda como parámetro");
+        // Por la vía de los parámetros también se trata como orden.
+        mix.set("/-snap/save", Arg::I(5));
+        std::thread::sleep(Duration::from_millis(900));
+        assert_eq!(fake.received("/-snap/save"), 1);
     }
 
     #[test]

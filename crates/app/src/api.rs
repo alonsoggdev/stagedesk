@@ -600,6 +600,9 @@ impl App {
                             El usuario puede permitirlo en la ventana «Claude (MCP)»."
                             .into());
                     }
+                    if xp::is_snap_command(a) {
+                        return Err("Para cargar, guardar o borrar snapshots usa la herramienta xr18_snapshot".into());
+                    }
                     let v = c.get("value").ok_or("Cada cambio necesita «value»")?;
                     let arg = match v {
                         Value::String(s) => Arg::S(s.clone()),
@@ -628,6 +631,52 @@ impl App {
                     m.apply(items);
                 }
                 Ok(json!({"sent": n}))
+            }
+            "xr18_snapshot" => {
+                let m = self.xair.as_ref().ok_or("La mesa no está iniciada")?;
+                let action = p_str(p, "action")?;
+                let slot = |p: &Value| -> Result<usize, String> {
+                    let n = p.get("slot").and_then(|v| v.as_u64()).ok_or("Falta «slot» (1-64)")? as usize;
+                    if n == 0 || n > xp::NUM_SNAPS {
+                        return Err(format!("slot debe estar entre 1 y {}", xp::NUM_SNAPS));
+                    }
+                    Ok(n)
+                };
+                if action == "list" {
+                    let list: Vec<Value> = (1..=xp::NUM_SNAPS)
+                        .filter_map(|n| {
+                            let name = m.get_str(&xp::snap_name_addr(n)).unwrap_or_default();
+                            (!name.is_empty()).then(|| json!({"slot": n, "name": name}))
+                        })
+                        .collect();
+                    return Ok(json!({"current": m.get_i32("/-snap/index"), "snapshots": list}));
+                }
+                if !self.lib.mcp.allow_mixer_writes {
+                    return Err("El control de la mesa por MCP está desactivado en los ajustes de StageDeck".into());
+                }
+                if m.status() != stagedeck_xair::Status::Connected {
+                    return Err("La mesa no está conectada".into());
+                }
+                let n = slot(p)?;
+                match action {
+                    "load" => {
+                        if self.in_live() && self.is_playing() {
+                            return Err("No se cargan snapshots mientras suena el directo".into());
+                        }
+                        m.snap_load(n);
+                    }
+                    "save" => {
+                        let name = match p.get("name").and_then(|v| v.as_str()) {
+                            Some(s) => s.to_string(),
+                            None => m.get_str(&xp::snap_name_addr(n)).filter(|s| !s.is_empty()).unwrap_or(format!("Snapshot {n}")),
+                        };
+                        m.snap_save(n, &name);
+                    }
+                    "rename" => m.snap_rename(n, p_str(p, "name")?),
+                    "delete" => m.snap_delete(n),
+                    o => return Err(format!("Acción desconocida «{o}». Usa list, load, save, rename o delete")),
+                }
+                Ok(json!({"ok": true, "action": action, "slot": n}))
             }
             "xr18_set_fader" | "xr18_mute" | "xr18_pan" => {
                 if !self.lib.mcp.allow_mixer_writes {

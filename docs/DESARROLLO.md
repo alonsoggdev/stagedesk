@@ -83,7 +83,10 @@ vuelve solo al reenchufarlo.
 panorama, medidores, DCA y grupos de mute. Clic en el nombre de una tira para ver su detalle: previo
 y +48 V, puerta, compresor, ecualizador interactivo (arrastra los puntos), envíos a buses y a efectos,
 nombre, color y ruteo, y los cuatro efectos. Mueve un fader aquí y en la mesa: se siguen. Desenchufa el
-cable de red: se recupera y vuelve a leer todo.
+cable de red: se recupera y vuelve a leer todo. La pestaña tiene páginas como X AIR Edit: **Mezcla** (tiras con
+panorama, MUTE, fader con escala y medidor, Main fijo a la derecha y «faders de» Main/Bus/FX), **Canal**, **Ruteo**
+(entrada de cada canal, salidas USB y Aux; botón para que la USB N lleve la misma entrada que el canal N),
+**Efectos** y **Snapshots** (los 64 huecos de la mesa: cargar, guardar, renombrar y borrar, con confirmación).
 
 **Fase 9 · Escenas.** En cada canción, sección «Escena de la mesa»: «Capturar desde la mesa», elige
 qué familias incluye (la ganancia de los previos y el +48 V vienen **desactivados** a propósito),
@@ -112,7 +115,7 @@ claude mcp add stagedeck -- "/Applications/StageDeck.app/Contents/MacOS/stagedec
 (ajusta la ruta a donde tengas la app). Con eso Claude puede, por ejemplo: «crea una canción con estos stems»,
 «pon un cambio de tempo a 90 bpm en el compás 17 con rampa», «duplica el estribillo», «monta una setlist con un
 solape de 2 compases entre la 1 y la 2», «empieza el directo», «baja 3 dB el fader del canal 5» o «guarda el
-estado de la mesa como escena de esta canción». Son 35 herramientas (canciones, pistas, clips, secciones, tempo,
+estado de la mesa como escena de esta canción». Son 36 herramientas (canciones, pistas, clips, secciones, tempo,
 setlists, reproducción, directo, audio, MIDI y mesa XR18).
 
 Seguridad: el servidor solo escucha en este ordenador (127.0.0.1), con un token secreto que cambia en cada
