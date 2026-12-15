@@ -33,6 +33,20 @@ impl App {
         let mut act_goto: Option<usize> = None;
         let mut act_section: Option<i32> = None;
         let mut act_section_idx: Option<usize> = None;
+        let mut act_seek: Option<f32> = None;
+
+        // Onda y marcas de sección de la canción en curso, para la línea de tiempo.
+        let prep = self.prepared_for(&set, cur).map(|p| (p.wave.clone(), p.map.clone()));
+        let marks: Vec<(f32, String)> = match (&prep, set.items.get(cur).and_then(|i| self.lib.song(i.song_id))) {
+            (Some((_, map)), Some(song)) if dur > 0.0 && set.items[cur].guide.is_none() => song
+                .sorted_sections()
+                .iter()
+                .map(|s| ((map.time_at_beat(s.beat) / dur) as f32, s.name.clone()))
+                .filter(|(f, _)| (0.0..=1.0).contains(f))
+                .collect(),
+            _ => vec![],
+        };
+        let wave = prep.as_ref().and_then(|(w, _)| w.get().cloned());
 
         ui.horizontal(|ui| {
             egui::Frame::new()
@@ -75,12 +89,13 @@ impl App {
             }
             ui.add_space(6.0);
             let frac = if dur > 0.0 { (elapsed / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
-            ui.add(
-                egui::ProgressBar::new(frac)
-                    .desired_width(ui.available_width().min(900.0))
-                    .desired_height(26.0)
-                    .fill(theme::AMBER.gamma_multiply(0.55))
-                    .text(format!("{}  /  {}   (quedan {})", fmt_time(elapsed), fmt_time(dur), fmt_time((dur - elapsed).max(0.0)))),
+            let w = ui.available_width().min(1100.0);
+            act_seek = timeline(ui, w, wave.as_deref(), frac, &marks, dur);
+            ui.label(
+                RichText::new(format!("{}  /  {}   (quedan {})", fmt_time(elapsed), fmt_time(dur), fmt_time((dur - elapsed).max(0.0))))
+                    .monospace()
+                    .size(14.0)
+                    .color(theme::MUTED),
             );
             ui.add_space(6.0);
             if !loaded || loading_msg {
@@ -257,6 +272,11 @@ impl App {
         if let Some(i) = act_goto {
             self.live_goto(i, false);
         }
+        if let (Some(f), Some(e)) = (act_seek, &self.engine) {
+            // Salta dentro de la canción en curso (sin pasarse a la siguiente).
+            let to = start + ((f as f64 * total as f64) as u64).min(total.saturating_sub(1));
+            e.shared.seek.store(to as i64, Relaxed);
+        }
     }
 
     /// Salta a la sección número `i` (por orden) de la canción en curso.
@@ -350,4 +370,71 @@ impl App {
             self.mode = Mode::Live;
         }
     }
+}
+
+/// Línea de tiempo de la canción: onda de los stems, lo ya tocado resaltado, cabezal y marcas de sección.
+/// Devuelve la fracción (0..1) en la que se ha hecho clic, para saltar ahí.
+fn timeline(ui: &mut egui::Ui, width: f32, wave: Option<&[f32]>, frac: f32, marks: &[(f32, String)], dur: f64) -> Option<f32> {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 84.0), Sense::click_and_drag());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 8.0, theme::PANEL);
+    p.rect_stroke(rect, 8.0, Stroke::new(1.0, theme::LINE), egui::StrokeKind::Inside);
+    // Banda de arriba para los nombres de las secciones; la onda va debajo.
+    let wr = egui::Rect::from_min_max(egui::pos2(rect.left() + 4.0, rect.top() + 18.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 4.0));
+    let mid = wr.center().y;
+    let play_x = wr.left() + wr.width() * frac;
+    match wave {
+        Some(env) if !env.is_empty() => {
+            let step = 2.0;
+            let n = (wr.width() / step).floor() as usize;
+            for i in 0..n {
+                let x0 = i as f32 / n as f32;
+                let x1 = (i + 1) as f32 / n as f32;
+                let a = (x0 * env.len() as f32) as usize;
+                let b = ((x1 * env.len() as f32) as usize).max(a + 1).min(env.len());
+                let v = env[a.min(env.len() - 1)..b].iter().cloned().fold(0f32, f32::max);
+                let h = (v.sqrt() * wr.height() * 0.5).max(0.75);
+                let x = wr.left() + i as f32 * step + step * 0.5;
+                let col = if x <= play_x { theme::AMBER } else { theme::MUTED.gamma_multiply(0.55) };
+                p.line_segment([egui::pos2(x, mid - h), egui::pos2(x, mid + h)], Stroke::new(step - 0.6, col));
+            }
+        }
+        _ => {
+            // Aún sin onda (se está calculando) o canción guía: una barra de progreso sencilla.
+            let bar = egui::Rect::from_min_max(egui::pos2(wr.left(), mid - 3.0), egui::pos2(wr.right(), mid + 3.0));
+            p.rect_filled(bar, 3.0, theme::LINE);
+            p.rect_filled(egui::Rect::from_min_max(bar.min, egui::pos2(play_x, bar.max.y)), 3.0, theme::AMBER);
+        }
+    }
+    // Marcas de sección.
+    let font = egui::FontId::proportional(12.0);
+    let mut last_label_end = f32::MIN;
+    for (f, name) in marks {
+        let x = wr.left() + wr.width() * f;
+        p.line_segment([egui::pos2(x, rect.top() + 4.0), egui::pos2(x, rect.bottom() - 4.0)], Stroke::new(1.5, theme::CYAN.gamma_multiply(0.8)));
+        if x > last_label_end {
+            let g = p.layout_no_wrap(name.clone(), font.clone(), theme::CYAN);
+            let w = g.size().x;
+            let tx = (x + 3.0).min(rect.right() - w - 4.0);
+            p.galley(egui::pos2(tx, rect.top() + 2.0), g, theme::CYAN);
+            last_label_end = tx + w + 6.0;
+        }
+    }
+    // Cabezal.
+    p.line_segment([egui::pos2(play_x, rect.top() + 2.0), egui::pos2(play_x, rect.bottom() - 2.0)], Stroke::new(2.0, theme::TEXT));
+    let at = |pos: egui::Pos2| ((pos.x - wr.left()) / wr.width()).clamp(0.0, 1.0);
+    if let Some(pos) = resp.hover_pos() {
+        let f = at(pos);
+        let x = wr.left() + wr.width() * f;
+        p.line_segment([egui::pos2(x, rect.top() + 2.0), egui::pos2(x, rect.bottom() - 2.0)], Stroke::new(1.0, theme::TEXT.gamma_multiply(0.5)));
+        let t = fmt_time(f as f64 * dur);
+        let g = p.layout_no_wrap(t, egui::FontId::monospace(12.0), theme::TEXT);
+        let tx = (x + 4.0).min(rect.right() - g.size().x - 4.0);
+        p.galley(egui::pos2(tx, rect.bottom() - g.size().y - 3.0), g, theme::TEXT);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() || resp.drag_stopped() {
+        return resp.interact_pointer_pos().map(at);
+    }
+    None
 }

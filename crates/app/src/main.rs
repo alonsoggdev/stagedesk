@@ -11,6 +11,7 @@ mod live_ui;
 mod loader;
 mod midi_ui;
 mod mixer_ui;
+mod wave;
 mod xwidgets;
 mod safety;
 mod scene_ui;

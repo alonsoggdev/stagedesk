@@ -15,6 +15,8 @@ pub struct Prepared {
     pub song: EngineSong,
     pub total: u64,
     pub map: TempoMap,
+    /// Forma de onda de los stems (sin el metrónomo), para la línea de tiempo del directo.
+    pub wave: crate::wave::Wave,
 }
 
 #[derive(Clone)]
@@ -95,7 +97,9 @@ impl App {
             });
             let es = stagedeck_engine::Song::new(vec![tr], click);
             let total = es.total_frames();
-            self.prepared.insert(key, Prepared { song: es, total, map: stagedeck_project::Song::default().tempo_map() });
+            let wave: crate::wave::Wave = Default::default();
+            let _ = wave.set(vec![]);
+            self.prepared.insert(key, Prepared { song: es, total, map: stagedeck_project::Song::default().tempo_map(), wave });
             return true;
         }
         let Some(song) = self.lib.song(item.song_id).cloned() else { return true };
@@ -108,7 +112,8 @@ impl App {
         let map = song.tempo_map();
         let Some(es) = self.build_song(&song, &map, ctx) else { return false };
         let total = es.total_frames();
-        self.prepared.insert(song.id, Prepared { song: es, total, map });
+        let wave = crate::wave::spawn(es.clone(), self.lib.audio.click_out.max(1) - 1, ctx);
+        self.prepared.insert(song.id, Prepared { song: es, total, map, wave });
         true
     }
 

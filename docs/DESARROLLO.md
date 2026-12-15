@@ -72,7 +72,8 @@ moverlo o sus bordes para recortarlo; imán a tiempo o compás; Ctrl+Z / Ctrl+Y 
 una cómo pasa a la siguiente: Corte (± compases), Solape, Fundido, Puente de tempo, Pausa (espera tu
 señal) o Cola. «▶ Probar» toca el final de una canción y el principio de la siguiente. **▶ Directo**
 abre la pantalla de directo: botones grandes, siguiente canción y qué pasará al terminar la actual a la vista, saltos de
-sección. Solo se cargan en memoria la canción en curso y la siguiente.
+sección y una línea de tiempo con la onda de los stems (sin el metrónomo) y las secciones marcadas, en
+la que un clic salta a ese punto. Solo se cargan en memoria la canción en curso y la siguiente.
 
 **Fase 6 · MIDI.** Botón **MIDI**: marca tu pedal, «＋ Añadir botón» y pulsa el botón del pedal para
 aprenderlo; asigna qué hace al pulsar, al mantener y con doble pulsación. Hay una plantilla de pedal
