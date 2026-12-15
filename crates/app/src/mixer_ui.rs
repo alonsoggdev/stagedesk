@@ -81,7 +81,8 @@ impl MixView {
     }
 
     pub fn shows_dca(self) -> bool {
-        matches!(self, MixView::All | MixView::Dca)
+        // Con el detalle de la tira debajo no cabe todo: los DCA tienen su propia vista.
+        self == MixView::Dca
     }
 }
 
@@ -197,7 +198,6 @@ impl App {
         ui.add_space(6.0);
         match self.mixui.page {
             MixPage::Mixer => self.mixer_page(ui),
-            MixPage::Channel => self.channel_page(ui),
             MixPage::Routing => self.routing_page(ui),
             MixPage::Fx => {
                 if let Some(m) = &self.xair {
@@ -317,13 +317,12 @@ impl App {
         }
         let main = all_views.iter().find(|s| s.kind == StripKind::Main);
 
-        // Alto disponible para las tiras: lo que queda menos la barra de envíos y los DCA.
-        let reserve = 60.0 + if self.mix_view.shows_dca() { 120.0 } else { 0.0 };
-        let strip_h = (ui.available_height() - reserve).clamp(300.0, 640.0);
+        // Las tiras se llevan algo más de la mitad del alto; debajo va el detalle de la tira elegida.
+        let strip_h = ((ui.available_height() - 60.0) * 0.55).clamp(300.0, 520.0);
         let fader_h = strip_h - 170.0;
 
         let mut out = StripOut::default();
-        let sel = self.mix_sel;
+        let sel = Some(self.mix_sel.unwrap_or((StripKind::Channel, 1)));
         let main_w = STRIP_W + 12.0;
         ui.horizontal_top(|ui| {
             let w = (ui.available_width() - main_w - 8.0).max(STRIP_W);
@@ -369,10 +368,6 @@ impl App {
         if let Some(s) = out.select {
             self.mix_sel = Some(s);
         }
-        if let Some(s) = out.open {
-            self.mix_sel = Some(s);
-            self.mixui.page = MixPage::Channel;
-        }
 
         // Barra de «envíos en los faders», como la fila de abajo de X AIR Edit.
         ui.add_space(4.0);
@@ -402,36 +397,7 @@ impl App {
             ui.add_space(4.0);
             self.dca_row(ui);
         }
-    }
-
-    // ------------------------------------------------------------------ CANAL
-
-    fn channel_page(&mut self, ui: &mut egui::Ui) {
-        let names: Vec<(StripKind, usize, String)> = self.strip_views().into_iter().map(|v| (v.kind, v.n, if v.name.is_empty() { v.label } else { v.name })).collect();
-        let sel = self.mix_sel.unwrap_or((StripKind::Channel, 1));
-        egui::ScrollArea::horizontal().id_salt("chan_pick").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                for (k, n, name) in &names {
-                    let on = sel == (*k, *n);
-                    let short = match k {
-                        StripKind::Channel => format!("{n:02}"),
-                        StripKind::AuxReturn => "Aux".into(),
-                        StripKind::FxReturn => format!("Rtn{n}"),
-                        StripKind::Bus => format!("Bus{n}"),
-                        StripKind::FxSend => format!("FX{n}"),
-                        StripKind::Main => "LR".into(),
-                    };
-                    let b = egui::Button::new(RichText::new(&short).size(11.0).strong().color(if on { theme::ON_CYAN } else { theme::TEXT }))
-                        .fill(if on { theme::CYAN } else { theme::ELEVATED })
-                        .min_size(egui::vec2(38.0, 26.0));
-                    if ui.add(b).on_hover_text(name).clicked() {
-                        self.mix_sel = Some((*k, *n));
-                    }
-                }
-            });
-        });
-        ui.add_space(4.0);
+        // Ajustes de la tira elegida, debajo (como en X AIR Edit).
         self.strip_detail(ui);
     }
 
@@ -771,19 +737,17 @@ impl App {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MixPage {
     Mixer,
-    Channel,
     Routing,
     Fx,
     Snapshots,
 }
 
 impl MixPage {
-    pub const ALL: [MixPage; 5] = [MixPage::Mixer, MixPage::Channel, MixPage::Routing, MixPage::Fx, MixPage::Snapshots];
+    pub const ALL: [MixPage; 4] = [MixPage::Mixer, MixPage::Routing, MixPage::Fx, MixPage::Snapshots];
 
     pub fn label(self) -> &'static str {
         match self {
             MixPage::Mixer => "Mezcla",
-            MixPage::Channel => "Canal",
             MixPage::Routing => "Ruteo",
             MixPage::Fx => "Efectos",
             MixPage::Snapshots => "Snapshots",
@@ -792,8 +756,7 @@ impl MixPage {
 
     pub fn help(self) -> &'static str {
         match self {
-            MixPage::Mixer => "Todas las tiras con sus faders, mutes y medidores",
-            MixPage::Channel => "Una tira en detalle: previo, puerta, ecualizador, compresor, envíos…",
+            MixPage::Mixer => "Todas las tiras; pincha en una para ver sus ajustes debajo",
             MixPage::Routing => "Qué entra en cada canal y qué sale por USB y por las salidas Aux",
             MixPage::Fx => "Los cuatro procesadores de efectos",
             MixPage::Snapshots => "Cargar, guardar, renombrar y borrar los snapshots de la mesa",
@@ -831,7 +794,6 @@ struct StripOut {
     sets: Vec<(String, f32)>,
     ints: Vec<(String, i32)>,
     select: Option<(StripKind, usize)>,
-    open: Option<(StripKind, usize)>,
 }
 
 /// Una tira de la mezcla al estilo de X AIR Edit: número, panorama, MUTE, fader con medidor, dB y
@@ -863,7 +825,10 @@ fn draw_strip(ui: &mut egui::Ui, v: &StripView, sends: Option<usize>, selected: 
                 StripKind::FxSend => format!("FX{} SND", v.n),
                 StripKind::Main => "MAIN LR".into(),
             };
-            ui.label(RichText::new(num).monospace().size(10.5).color(theme::MUTED));
+            let r = ui.add(egui::Label::new(RichText::new(num).monospace().size(10.5).color(if selected { theme::CYAN } else { theme::MUTED })).sense(Sense::click()));
+            if r.on_hover_text("Pincha para ver los ajustes de esta tira debajo").clicked() {
+                out.select = Some((v.kind, v.n));
+            }
             // Panorama
             match v.pan.or((!is_main).then_some(0.5)) {
                 Some(p) => {
@@ -898,12 +863,9 @@ fn draw_strip(ui: &mut egui::Ui, v: &StripView, sends: Option<usize>, selected: 
             });
             ui.label(RichText::new(xw::db_text(v.fader)).monospace().size(11.0).color(if sends.is_some() { theme::VIOLET } else { theme::TEXT }));
             let r = xw::scribble(ui, STRIP_W - 10.0, &v.name, &v.label, scribble_color(v), selected)
-                .on_hover_text("Clic: elegir · doble clic: abrir en «Canal»");
+                .on_hover_text("Pincha para ver los ajustes de esta tira debajo");
             if r.clicked() {
                 out.select = Some((v.kind, v.n));
-            }
-            if r.double_clicked() {
-                out.open = Some((v.kind, v.n));
             }
         });
     });

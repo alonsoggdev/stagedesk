@@ -84,7 +84,8 @@ panorama, medidores, DCA y grupos de mute. Clic en el nombre de una tira para ve
 y +48 V, puerta, compresor, ecualizador interactivo (arrastra los puntos), envíos a buses y a efectos,
 nombre, color y ruteo, y los cuatro efectos. Mueve un fader aquí y en la mesa: se siguen. Desenchufa el
 cable de red: se recupera y vuelve a leer todo. La pestaña tiene páginas como X AIR Edit: **Mezcla** (tiras con
-panorama, MUTE, fader con escala y medidor, Main fijo a la derecha y «faders de» Main/Bus/FX), **Canal**, **Ruteo**
+panorama, MUTE, fader con escala y medidor, Main fijo a la derecha y «faders de» Main/Bus/FX; al pinchar
+una tira, sus ajustes salen debajo), **Ruteo**
 (entrada de cada canal, salidas USB y Aux; botón para que la USB N lleve la misma entrada que el canal N),
 **Efectos** y **Snapshots** (los 64 huecos de la mesa: cargar, guardar, renombrar y borrar, con confirmación).
 
