@@ -730,7 +730,7 @@ impl App {
                         if r.changed() {
                             sets.push((format!("/dca/{d}/fader"), fv));
                         }
-                        if r.double_clicked() {
+                        if r.double_clicked() || xw::alt_click(ui, &r) {
                             sets.push((format!("/dca/{d}/fader"), 0.75));
                         }
                         ui.horizontal(|ui| {
@@ -849,7 +849,8 @@ fn draw_strip(ui: &mut egui::Ui, v: &StripView, sends: Option<usize>, selected: 
         .stroke(Stroke::new(1.0, if selected { theme::CYAN } else if is_main { theme::AMBER.gamma_multiply(0.4) } else { Color32::from_gray(38) }))
         .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::symmetric(4, 6));
-    let resp = frame.show(ui, |ui| {
+    // Sin zona de clic encima de la tira: taparía el MUTE y el mando (se elige con el nombre de abajo).
+    frame.show(ui, |ui| {
         ui.set_width(STRIP_W - 8.0);
         ui.set_height(h - 12.0);
         ui.spacing_mut().item_spacing.y = 5.0;
@@ -867,7 +868,7 @@ fn draw_strip(ui: &mut egui::Ui, v: &StripView, sends: Option<usize>, selected: 
             match v.pan.or((!is_main).then_some(0.5)) {
                 Some(p) => {
                     let mut pv = p;
-                    if xw::knob(ui, &mut pv, 34.0, true, 0.5, accent).on_hover_text(pan_text(pv)).changed() {
+                    if xw::knob(ui, &mut pv, 34.0, true, 0.5, accent).on_hover_text(format!("{} · {} = centro", pan_text(pv), xw::RESET_HINT)).changed() {
                         out.sets.push((format!("{b}/mix/pan"), pv));
                     }
                     ui.label(RichText::new(pan_text(pv)).monospace().size(9.0).color(theme::MUTED));
@@ -906,9 +907,6 @@ fn draw_strip(ui: &mut egui::Ui, v: &StripView, sends: Option<usize>, selected: 
             }
         });
     });
-    if resp.response.interact(Sense::click()).clicked() {
-        out.select = Some((v.kind, v.n));
-    }
 }
 
 fn scribble_color(v: &StripView) -> Color32 {

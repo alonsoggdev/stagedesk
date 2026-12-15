@@ -59,10 +59,41 @@ fn knob(ui: &mut egui::Ui, m: &XMixer, addr: &str, label: &str, to: impl Fn(f32)
     let mut v = to(raw).clamp(range.0.min(range.1), range.0.max(range.1));
     ui.horizontal(|ui| {
         ui.label(label);
-        if ui.add(egui::DragValue::new(&mut v).range(range.0.min(range.1)..=range.0.max(range.1)).speed(speed).suffix(suffix)).changed() {
+        let r = ui.add(egui::DragValue::new(&mut v).range(range.0.min(range.1)..=range.0.max(range.1)).speed(speed).suffix(suffix));
+        let r = match default_for(addr) {
+            Some(d) => {
+                let r = r.on_hover_text(format!("{} = {d}{suffix}", crate::xwidgets::RESET_HINT));
+                if crate::xwidgets::alt_click(ui, &r) {
+                    m.set_f32(addr, from(d));
+                    ui.memory_mut(|mem| mem.surrender_focus(r.id)); // que no se quede escribiendo en la casilla
+                    return;
+                }
+                r
+            }
+            None => r,
+        };
+        if r.changed() {
             m.set_f32(addr, from(v));
         }
     });
+}
+
+/// Valor por defecto (en las unidades que se ven) de los mandos que se pueden resetear con Option/Alt+clic.
+/// La ganancia del previo no se resetea a propósito: un salto ahí puede dar un golpe de volumen.
+pub fn default_for(addr: &str) -> Option<f32> {
+    let tail: Vec<&str> = addr.rsplit('/').take(2).collect(); // [último, penúltimo]
+    let (last, prev) = (tail.first().copied().unwrap_or(""), tail.get(1).copied().unwrap_or(""));
+    let in_eq = addr.contains("/eq/");
+    match (last, prev) {
+        ("g", _) if in_eq => Some(0.0),
+        ("q", _) if in_eq => Some(2.0),
+        ("thr", "dyn") => Some(0.0),
+        ("thr", "gate") => Some(-80.0),
+        ("mgain", "dyn") => Some(0.0),
+        ("mix", "dyn") => Some(100.0),
+        ("knee", "dyn") => Some(2.0),
+        _ => None,
+    }
 }
 
 fn lin(ui: &mut egui::Ui, m: &XMixer, addr: &str, label: &str, min: f32, max: f32, suffix: &str, speed: f64) {
@@ -224,6 +255,20 @@ fn eq_ui(ui: &mut egui::Ui, m: &XMixer, base: &str, bands: usize) {
     if resp.drag_stopped() {
         active = None;
     }
+    // Option/Alt+clic sobre un punto: su ganancia vuelve a 0 dB.
+    if crate::xwidgets::alt_click(ui, &resp) {
+        if let Some(pp) = pointer {
+            if let Some((i, _)) = bs
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (i, egui::pos2(x_of(b.f), y_of(if matches!(b.kind, 0 | 5) { 0.0 } else { b.g })).distance(pp)))
+                .filter(|(_, d)| *d < 18.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+            {
+                m.set_f32(&format!("{base}/eq/{}/g", i + 1), xp::eq_gain_to_float(0.0));
+            }
+        }
+    }
     for (i, b) in bs.iter().enumerate() {
         let c = band_colors[i % band_colors.len()];
         let pos = egui::pos2(x_of(b.f), y_of(if matches!(b.kind, 0 | 5) { 0.0 } else { b.g }));
@@ -259,7 +304,7 @@ fn eq_ui(ui: &mut egui::Ui, m: &XMixer, base: &str, bands: usize) {
             d.remove::<usize>(active_id);
         }
     });
-    ui.label(RichText::new("Arrastra los puntos (frecuencia y ganancia). Rueda del ratón sobre un punto: ancho de banda (Q).").weak().small());
+    ui.label(RichText::new("Arrastra los puntos (frecuencia y ganancia). Rueda del ratón sobre un punto: ancho de banda (Q). Option/Alt+clic en un punto: 0 dB.").weak().small());
 
     // Valores numéricos por banda
     egui::Grid::new(("eqgrid", base)).num_columns(5).spacing([10.0, 4.0]).show(ui, |ui| {
@@ -467,7 +512,7 @@ impl App {
                         if r.changed() {
                             m.set_f32(&addr, v);
                         }
-                        if r.double_clicked() {
+                        if r.double_clicked() || crate::xwidgets::alt_click(ui, &r) {
                             m.set_f32(&addr, 0.75);
                         }
                         let db = xp::fader_to_db(v);
@@ -554,6 +599,17 @@ mod tests {
         assert!(band_response_db(&lo, 10_000.0).abs() < 0.3);
         let hi = Band { kind: 4, f: 4000.0, g: -6.0, q: 0.7 };
         assert!((band_response_db(&hi, 19_000.0) + 6.0).abs() < 0.8);
+    }
+
+    #[test]
+    fn valores_por_defecto_del_reseteo() {
+        assert_eq!(default_for("/ch/01/eq/2/g"), Some(0.0));
+        assert_eq!(default_for("/bus/3/eq/6/q"), Some(2.0));
+        assert_eq!(default_for("/ch/05/dyn/thr"), Some(0.0));
+        assert_eq!(default_for("/ch/05/gate/thr"), Some(-80.0));
+        assert_eq!(default_for("/ch/05/dyn/mix"), Some(100.0));
+        assert_eq!(default_for("/headamp/01/gain"), None, "la ganancia del previo no se resetea");
+        assert_eq!(default_for("/ch/01/eq/2/f"), None);
     }
 
     #[test]

@@ -317,6 +317,53 @@ pub fn parse_meter_blob(b: &[u8]) -> Option<Vec<f32>> {
     Some(values(b))
 }
 
+/// Direcciones de difusión de cada red IPv4 del ordenador (cable, WiFi…), sin repetir.
+/// `255.255.255.255` solo sale por la red principal: si la mesa está en otra (p. ej. la principal es el
+/// WiFi y la mesa va por cable), hay que difundir en la de cada interfaz.
+pub fn broadcast_addrs(port: u16) -> Vec<SocketAddr> {
+    let mut v = vec![SocketAddr::from(([255, 255, 255, 255], port))];
+    for (ip, mask) in local_ipv4() {
+        let b = std::net::Ipv4Addr::from(u32::from(ip) | !u32::from(mask));
+        let a = SocketAddr::from((b, port));
+        if !ip.is_loopback() && !ip.is_link_local() && u32::from(mask) != u32::MAX && !v.contains(&a) {
+            v.push(a);
+        }
+    }
+    v
+}
+
+/// Direcciones IPv4 y máscaras de las interfaces activas.
+#[cfg(unix)]
+fn local_ipv4() -> Vec<(std::net::Ipv4Addr, std::net::Ipv4Addr)> {
+    let mut out = Vec::new();
+    // SAFETY: getifaddrs devuelve una lista enlazada que se recorre solo para leer y se libera al final.
+    unsafe {
+        let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut head) != 0 {
+            return out;
+        }
+        let mut cur = head;
+        while !cur.is_null() {
+            let ifa = &*cur;
+            let up = ifa.ifa_flags & (libc::IFF_UP as u32) != 0;
+            if up && !ifa.ifa_addr.is_null() && !ifa.ifa_netmask.is_null() && (*ifa.ifa_addr).sa_family as i32 == libc::AF_INET {
+                let a = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                let m = &*(ifa.ifa_netmask as *const libc::sockaddr_in);
+                out.push((std::net::Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr)), std::net::Ipv4Addr::from(u32::from_be(m.sin_addr.s_addr))));
+            }
+            cur = ifa.ifa_next;
+        }
+        libc::freeifaddrs(head);
+    }
+    out
+}
+
+/// En Windows de momento solo la difusión general (escribe la IP si la mesa está en otra red).
+#[cfg(not(unix))]
+fn local_ipv4() -> Vec<(std::net::Ipv4Addr, std::net::Ipv4Addr)> {
+    Vec::new()
+}
+
 fn resolve(ip: &str, port: u16) -> Option<SocketAddr> {
     if ip.trim().is_empty() {
         return None;
@@ -567,8 +614,10 @@ fn run(
             match target {
                 Some(t) => send_to!(Some(t), Msg::new("/xinfo", vec![])),
                 None => {
-                    let b = SocketAddr::from(([255, 255, 255, 255], cfg.port));
-                    send_to!(Some(b), Msg::new("/xinfo", vec![]));
+                    // Se pregunta en todas las redes; la primera mesa que conteste queda fijada.
+                    for b in broadcast_addrs(cfg.port) {
+                        send_to!(Some(b), Msg::new("/xinfo", vec![]));
+                    }
                 }
             }
         }
@@ -975,6 +1024,24 @@ mod tests {
         wait("conexión tras corregir la dirección", || mix.status() == Status::Connected);
         mix.configure(Config { enabled: false, ..Config::default() });
         wait("apagado", || mix.status() == Status::Off);
+    }
+
+    #[test]
+    fn busca_en_la_difusion_de_cada_red() {
+        let v = broadcast_addrs(10024);
+        assert_eq!(v[0], SocketAddr::from(([255, 255, 255, 255], 10024)));
+        let set: std::collections::HashSet<_> = v.iter().collect();
+        assert_eq!(set.len(), v.len(), "sin repetidos");
+        assert!(v.iter().all(|a| a.port() == 10024 && !a.ip().is_loopback()));
+        #[cfg(unix)]
+        {
+            // Con alguna red activa con máscara, aparece su dirección de difusión (p. ej. 192.168.1.255).
+            let nets: Vec<_> = local_ipv4().into_iter().filter(|(ip, m)| !ip.is_loopback() && !ip.is_link_local() && u32::from(*m) != u32::MAX).collect();
+            if let Some((ip, m)) = nets.first() {
+                let b = std::net::Ipv4Addr::from(u32::from(*ip) | !u32::from(*m));
+                assert!(v.contains(&SocketAddr::from((b, 10024))), "{v:?}");
+            }
+        }
     }
 
     #[test]

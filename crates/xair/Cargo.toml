@@ -6,3 +6,6 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

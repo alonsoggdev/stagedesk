@@ -13,6 +13,17 @@ pub const LED_GREEN: Color32 = Color32::from_rgb(0x3f, 0xd0, 0x6b);
 pub const LED_YELLOW: Color32 = Color32::from_rgb(0xf0, 0xc8, 0x3c);
 pub const LED_RED: Color32 = Color32::from_rgb(0xff, 0x45, 0x45);
 
+/// ¿Se ha hecho Option+clic (Mac) / Alt+clic (Windows) sobre este control? Vuelve a su valor por defecto.
+pub fn alt_click(ui: &egui::Ui, resp: &Response) -> bool {
+    resp.clicked() && ui.input(|i| i.modifiers.alt)
+}
+
+/// Texto de ayuda común para el reseteo.
+#[cfg(target_os = "macos")]
+pub const RESET_HINT: &str = "Option+clic";
+#[cfg(not(target_os = "macos"))]
+pub const RESET_HINT: &str = "Alt+clic";
+
 /// Marcas de la escala del fader, como en la mesa.
 const MARKS: [(f32, &str); 9] = [(10.0, "10"), (5.0, "5"), (0.0, "0"), (-5.0, "5"), (-10.0, "10"), (-20.0, "20"), (-30.0, "30"), (-50.0, "50"), (-90.0, "∞")];
 
@@ -37,7 +48,7 @@ pub fn fader(ui: &mut egui::Ui, value: &mut f32, size: egui::Vec2, accent: Color
             *value = xp::db_to_fader(db.clamp(-90.0, 10.0));
         }
     }
-    if resp.double_clicked() {
+    if resp.double_clicked() || alt_click(ui, &resp) {
         *value = 0.75;
     }
     if (*value - old).abs() > f32::EPSILON {
@@ -67,7 +78,7 @@ pub fn fader(ui: &mut egui::Ui, value: &mut f32, size: egui::Vec2, accent: Color
         p.line_segment([Pos2::new(cap.left() + 4.0, y + k), Pos2::new(cap.right() - 4.0, y + k)], Stroke::new(1.0, Color32::from_gray(48)));
     }
     p.line_segment([Pos2::new(cap.left() + 2.0, y), Pos2::new(cap.right() - 2.0, y)], Stroke::new(2.0, Color32::WHITE));
-    resp.on_hover_text("Arrastra (Mayús = fino) · rueda = ±0,5 dB · doble clic = 0 dB")
+    resp.on_hover_text(format!("Arrastra (Mayús = fino) · rueda = ±0,5 dB · doble clic o {RESET_HINT} = 0 dB"))
 }
 
 /// Medidor de LED vertical (de −60 a 0 dBFS) con indicador de pico.
@@ -110,7 +121,7 @@ pub fn knob(ui: &mut egui::Ui, value: &mut f32, diameter: f32, bipolar: bool, de
         let d = resp.drag_delta();
         *value = (*value + (d.x - d.y) / 150.0 * if fine { 0.2 } else { 1.0 }).clamp(0.0, 1.0);
     }
-    if resp.double_clicked() {
+    if resp.double_clicked() || alt_click(ui, &resp) {
         *value = default;
     }
     if (*value - old).abs() > f32::EPSILON {
@@ -177,6 +188,53 @@ pub fn db_text(v: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pulsa y suelta el ratón en el centro del control (con o sin Alt) y devuelve el valor final.
+    fn click_on(start: f32, alt: bool, draw: impl Fn(&mut egui::Ui, &mut f32) -> Response) -> f32 {
+        let ctx = egui::Context::default();
+        let mut v = start;
+        let mut center = egui::Pos2::ZERO;
+        let mods = egui::Modifiers { alt, ..Default::default() };
+        let screen = Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 600.0)));
+        let frames: Vec<Vec<egui::Event>> = vec![
+            vec![egui::Event::ModifiersChanged(mods)],
+            vec![egui::Event::PointerMoved(Pos2::ZERO)], // se rellena con el centro
+            vec![egui::Event::PointerButton { pos: Pos2::ZERO, button: egui::PointerButton::Primary, pressed: true, modifiers: mods }],
+            vec![egui::Event::PointerButton { pos: Pos2::ZERO, button: egui::PointerButton::Primary, pressed: false, modifiers: mods }],
+            vec![],
+        ];
+        for (k, evs) in frames.into_iter().enumerate() {
+            let evs: Vec<egui::Event> = evs
+                .into_iter()
+                .map(|e| match e {
+                    egui::Event::PointerMoved(_) => egui::Event::PointerMoved(center),
+                    egui::Event::PointerButton { button, pressed, modifiers, .. } => egui::Event::PointerButton { pos: center, button, pressed, modifiers },
+                    o => o,
+                })
+                .collect();
+            let input = egui::RawInput { screen_rect: screen, time: Some(k as f64 * 0.05), events: evs, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let r = draw(ui, &mut v);
+                    center = r.rect.center();
+                });
+            });
+            out.textures_delta.clear();
+        }
+        v
+    }
+
+    #[test]
+    fn option_o_alt_clic_resetea_fader_y_mando() {
+        // Fader: vuelve a 0 dB (0,75) desde donde esté; el clic normal no lo cambia.
+        let fader_at_center = |ui: &mut egui::Ui, v: &mut f32| fader(ui, v, egui::vec2(60.0, 300.0), Color32::WHITE);
+        assert_eq!(click_on(0.2, true, fader_at_center), 0.75);
+        assert_eq!(click_on(0.2, false, fader_at_center), 0.2);
+        // Panorama: vuelve al centro.
+        let pan = |ui: &mut egui::Ui, v: &mut f32| knob(ui, v, 34.0, true, 0.5, Color32::WHITE);
+        assert_eq!(click_on(0.9, true, pan), 0.5);
+        assert_eq!(click_on(0.9, false, pan), 0.9);
+    }
 
     #[test]
     fn texto_de_db() {
