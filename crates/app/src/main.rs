@@ -23,6 +23,7 @@ mod update_ui;
 mod stretchjob;
 mod tempo_ui;
 mod project_ui;
+mod record_ui;
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke};
 use serde_json::json;
@@ -199,6 +200,10 @@ struct App {
     last_frame: Instant,
     overview: Option<(u64, Vec<f32>)>,
     notice: Option<String>,
+    /// Grabación multipista del directo (hilo y flujo de entrada propios; no toca el reproductor).
+    rec: Option<stagedeck_engine::recorder::Recorder>,
+    rec_confirm: bool,
+    input_names: Vec<String>,
 }
 
 impl App {
@@ -309,6 +314,9 @@ impl App {
             last_frame: Instant::now(),
             overview: None,
             notice,
+            rec: None,
+            rec_confirm: false,
+            input_names: vec![],
         };
         app.open_engine();
         app.need_sync = Some(false);
@@ -920,8 +928,10 @@ impl App {
             if theme::secondary(ui, "Audio").clicked() {
                 self.show_audio = !self.show_audio;
                 self.device_names = devices::output_names(None);
+                self.refresh_input_names();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.rec_chip(ui);
                 let (txt, col) = if self.save_blocked {
                     (format!("{} sin guardar (archivo no válido)", crate::icons::WARNING), theme::AMBER)
                 } else if self.dirty {
@@ -1492,6 +1502,7 @@ impl App {
         egui::Window::new("Ajustes de audio").open(&mut open).collapsible(false).default_width(420.0).show(ctx, |ui| {
             let a = &mut self.lib.audio;
             let mut changed = false;
+            let mut rec_changed = false;
             egui::Grid::new("audio").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                 ui.label("Dispositivo");
                 let current = if a.device.is_empty() { "Predeterminado del sistema".to_string() } else { a.device.clone() };
@@ -1509,6 +1520,9 @@ impl App {
                     }
                 });
                 ui.end_row();
+                ui.label("Entrada para grabar");
+                rec_changed |= record_ui::input_picker(ui, &mut a.record_device, &self.input_names);
+                ui.end_row();
                 ui.label("Búfer (0 = sistema)");
                 changed |= ui.add(egui::DragValue::new(&mut a.buffer).range(0..=4096).speed(8.0).suffix(" fotogramas")).changed();
                 ui.end_row();
@@ -1519,6 +1533,10 @@ impl App {
                 changed |= ui.add(egui::Slider::new(&mut a.click_gain, 0.0..=1.0)).changed();
                 ui.end_row();
             });
+            if rec_changed {
+                // Solo se guarda: elegir la entrada de grabación no reabre el audio ni toca la reproducción.
+                self.touch();
+            }
             if changed {
                 apply = true;
             }
@@ -1605,9 +1623,11 @@ impl App {
         self.last_frame = now;
 
         if self.pending_exit.map(|t| Instant::now() >= t).unwrap_or(false) {
+            self.rec_shutdown();
             std::process::exit(0);
         }
         self.watch_audio();
+        self.rec_poll();
         self.upd_tick(ctx);
         self.api_poll();
         self.poll_loader();
@@ -1650,6 +1670,7 @@ impl App {
         let ctx = ui.ctx().clone();
 
         self.guard_close(&ctx);
+        self.rec_dialogs(&ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if !dropped.is_empty() && self.mode == Mode::Edit && !self.locked {
             let project = dropped.iter().find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case(stagedeck_project::bundle::EXTENSION)));
@@ -1794,6 +1815,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        self.rec_shutdown(); // cierra los WAV de la grabación, si la hay
         self.control = None; // borra el token
         if self.dirty {
             self.save();

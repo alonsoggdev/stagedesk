@@ -211,6 +211,20 @@ Se compila en el propio Mac, sin depender de GitHub Actions:
 Requisitos: Rust, `gh` (`brew install gh && gh auth login`) y las herramientas de línea de comandos de Xcode.
 Solo se publica el paquete de macOS.
 
+## Grabación multipista del directo
+
+Código en `crates/engine/src/recorder.rs` (motor, con pruebas) y `crates/app/src/record_ui.rs` (botón y avisos).
+- Flujo de entrada propio de cpal + hilo propio. La función de audio solo copia a un búfer circular sin bloqueos
+  (20 s); el hilo escribe un WAV mono de 24 bits por canal (`Canal NN.wav`) y actualiza las cabeceras cada 2 s.
+- Aislamiento: nada se comparte con el reproductor. Cualquier error (disco, dispositivo, pánico) queda en `RecStatus`.
+  Un archivo que falla se da de baja y los demás siguen; si la entrada se cae, se reintenta cada 2 s y el hueco se
+  rellena con silencio; si el disco no da abasto, el tramo perdido se rellena con silencio (todo sigue alineado).
+- La entrada se busca por el nombre de la salida o por la parte entre paréntesis (en Windows la salida es
+  «OUT 1-4 (…)» y la entrada «IN 1-2 (…)»); se puede fijar en Ajustes de audio (`record_device`).
+- Diagnóstico sin la app: `stagedeck-audiotest devices` (lista entradas) y
+  `stagedeck-audiotest record --device XR18 --secs 30 --con-tono` (graba y comprueba que la reproducción no se ve afectada).
+- No se compila para Android.
+
 ## App de práctica para Android
 
 Código en `crates/practice`. Vista previa en el ordenador: `cargo run -p stagedeck-practice`.

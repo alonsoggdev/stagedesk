@@ -10,6 +10,7 @@ las reproduce en el orden del concierto y controla la mesa de mezclas.
 - **Ajustar las canciones**: volumen de cada pista, recortar, cambiar el tempo o añadir compases de silencio.
 - **Tocar en directo** con botones grandes y claros, o con un pedal.
 - **Manejar la mesa Behringer XR18** desde el ordenador.
+- **Grabar el concierto** en multipista: un archivo de audio por cada canal de la mesa.
 - **Compartir tu trabajo** con los demás en un solo archivo.
 
 ## Instalar en Mac
@@ -64,6 +65,19 @@ Para actualizarla, repite los mismos pasos: se instala encima y no se pierde el 
    Drive, por cable o por donde prefieras.
 2. Abre StageDeck, pulsa **Importar proyecto** y elige ese archivo.
 3. Toca una canción y dale a reproducir. Con **M** silencias una pista y con **S** escuchas solo esa.
+
+## Grabar el concierto
+
+1. Conecta la mesa por USB y pon en **Audio** la mesa como dispositivo.
+2. En la pantalla de **Directo**, pulsa **● Grabar el directo** (arriba a la derecha). Verás `REC` con el tiempo.
+3. Al acabar, pulsa **■ Parar** y confirma. Si la grabación se queda en marcha al salir del directo, sigue grabando hasta que la pares.
+
+Se crea una carpeta con el nombre de la setlist dentro de `StageDeck/Grabaciones` (en tu carpeta de usuario), con un
+archivo `Canal 01.wav`, `Canal 02.wav`… por cada canal, todos de la misma duración y listos para mezclar en cualquier programa.
+
+Si algo falla al grabar (disco lleno, cable desenchufado…), el concierto **sigue sonando sin problema**: solo se avisa
+en pantalla. Si la mesa se desconecta, la grabación vuelve sola al enchufarla y el tramo perdido queda en silencio.
+Si la mesa no aparece como entrada, elige la correcta en **Audio ▸ Entrada para grabar**.
 
 ## Pasar las canciones a otro aparato
 

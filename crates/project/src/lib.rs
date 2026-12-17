@@ -29,11 +29,13 @@ pub struct AudioSettings {
     /// Canal de salida del clic, base 1.
     pub click_out: usize,
     pub click_gain: f32,
+    /// Entrada de audio con la que grabar el directo. Vacío = la que corresponde a `device`.
+    pub record_device: String,
 }
 
 impl Default for AudioSettings {
     fn default() -> Self {
-        Self { device: String::new(), rate: 48_000, buffer: 0, click_out: 17, click_gain: 0.5 }
+        Self { device: String::new(), rate: 48_000, buffer: 0, click_out: 17, click_gain: 0.5, record_device: String::new() }
     }
 }
 

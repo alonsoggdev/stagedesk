@@ -95,7 +95,7 @@ impl App {
     /// Pregunta antes de cerrar la ventana si se está tocando en directo.
     pub(crate) fn guard_close(&mut self, ctx: &egui::Context) {
         let wants_close = ctx.input(|i| i.viewport().close_requested());
-        let playing_live = self.in_live() && self.is_playing();
+        let playing_live = (self.in_live() && self.is_playing()) || self.rec_active();
         if wants_close && playing_live && !self.close_ok {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_close = true;
@@ -106,7 +106,12 @@ impl App {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.label("Se está tocando en directo. Si cierras ahora, el audio se corta.");
+                    if self.rec_active() {
+                        ui.label("Se está grabando el directo. Si cierras, la grabación se para (lo grabado se conserva).");
+                    }
+                    if self.in_live() && self.is_playing() {
+                        ui.label("Se está tocando en directo. Si cierras ahora, el audio se corta.");
+                    }
                     ui.horizontal(|ui| {
                         if ui.button(RichText::new("Cerrar de todos modos").color(Color32::from_rgb(235, 110, 100))).clicked() {
                             self.close_ok = true;

@@ -34,6 +34,7 @@ impl App {
         let mut act_section: Option<i32> = None;
         let mut act_section_idx: Option<usize> = None;
         let mut act_seek: Option<f32> = None;
+        let mut act_rec = record_ui::RecAction::None;
 
         // Onda y marcas de sección de la canción en curso, para la línea de tiempo.
         let prep = self.prepared_for(&set, cur).map(|p| (p.wave.clone(), p.map.clone()));
@@ -59,6 +60,7 @@ impl App {
                 if theme::secondary(ui, "Salir del directo").clicked() {
                     act_exit = true;
                 }
+                act_rec = self.rec_controls(ui);
             });
         });
         ui.separator();
@@ -247,6 +249,7 @@ impl App {
             });
         });
 
+        self.rec_apply(act_rec, &set.name);
         if act_exit {
             self.exit_live();
             return;

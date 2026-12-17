@@ -123,6 +123,18 @@ pub fn print_all() {
                 Err(e) => println!("     (sin configuraciones: {e})"),
             }
         }
+        // Entradas (lo que usa el grabador del directo).
+        if let Ok(devs) = host.input_devices() {
+            for d in devs {
+                let name = d.description().map(|x| x.name().to_string()).unwrap_or_else(|_| "?".into());
+                let chans = d
+                    .supported_input_configs()
+                    .map(|c| c.map(|c| c.channels()).max().unwrap_or(0))
+                    .map(|n| format!("hasta {n} canales"))
+                    .unwrap_or_else(|e| format!("sin configuraciones: {e}"));
+                println!("  Entrada: {name} · {chans}");
+            }
+        }
     }
 
     #[cfg(not(target_os = "android"))]

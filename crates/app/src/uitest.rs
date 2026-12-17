@@ -129,6 +129,67 @@ fn la_interfaz_se_dibuja_en_todas_las_pantallas_sin_bloquearse() {
                 h.app.enter_live(sl, 0, false, None);
                 h.wait_for("el directo cargado", 90, |a| a.live.as_ref().map(|l| l.loaded && l.want.is_none()).unwrap_or(false));
                 h.frames(30, "pantalla de directo");
+
+                // Grabar con una entrada que no existe, a mitad de directo: el directo ni se entera.
+                h.app.live_play_pause();
+                h.frames(10, "directo sonando");
+                let (sh, p0, bad0) = {
+                    let e = h.app.engine.as_ref().unwrap();
+                    (e.shared.clone(), e.shared.pos.load(Relaxed), e.shared.late.load(Relaxed) + e.shared.errors.load(Relaxed) + e.shared.over_budget.load(Relaxed))
+                };
+                assert!(h.app.is_playing(), "el directo debe estar sonando");
+                h.app.lib.audio.record_device = "no-existe-esta-entrada-xyz".into();
+                let t_rec = Instant::now();
+                h.app.rec_start_in(tmp2.join("grabaciones"), "Set");
+                assert!(t_rec.elapsed() < Duration::from_millis(500), "empezar a grabar no puede frenar la interfaz");
+                assert!(h.app.rec_active());
+                h.wait_for("el grabador falla y se recoge", 20, |a| !a.rec_active());
+                let aviso = h.app.notice.clone().unwrap_or_default();
+                assert!(aviso.contains("No se pudo grabar") && aviso.contains("el directo sigue") || aviso.contains("El directo sigue"), "aviso: {aviso}");
+                h.frames(20, "directo tras el fallo de grabación");
+                assert!(h.app.in_live() && h.app.is_playing(), "el directo sigue sonando tras fallar la grabación");
+                assert!(sh.pos.load(Relaxed) > p0, "la reproducción avanza");
+                let bad1 = sh.late.load(Relaxed) + sh.errors.load(Relaxed) + sh.over_budget.load(Relaxed);
+                assert_eq!(bad1, bad0, "la grabación fallida no provoca incidencias de audio");
+                // Pedir parar con el diálogo abierto y sin grabación no hace nada raro.
+                h.app.rec_confirm = true;
+                h.frames(5, "diálogo de parada sin grabación");
+                assert!(!h.app.rec_confirm);
+                // Con una entrada real (STAGEDECK_TEST_REC_DEVICE=UMC, por ejemplo): se graba de verdad con el directo sonando.
+                if let Some(dev) = std::env::var("STAGEDECK_TEST_REC_DEVICE").ok().filter(|d| !d.is_empty()) {
+                    h.app.lib.audio.record_device = dev;
+                    h.app.notice = None;
+                    let bad_a = sh.late.load(Relaxed) + sh.errors.load(Relaxed) + sh.over_budget.load(Relaxed);
+                    h.app.rec_start_in(tmp2.join("grabaciones"), "Set");
+                    h.wait_for("la grabación empieza", 20, |a| a.rec_view().map(|v| v.state == stagedeck_engine::recorder::State::Recording).unwrap_or(false));
+                    let t = Instant::now();
+                    while t.elapsed() < Duration::from_secs(4) {
+                        h.frames(1, "grabando con el directo");
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    assert!(h.app.rec_view().unwrap().secs > 2.0, "se está grabando");
+                    // Salir del directo no corta la grabación.
+                    h.app.exit_live();
+                    h.frames(5, "fuera del directo, grabando");
+                    assert!(h.app.rec_active(), "salir del directo no para la grabación");
+                    h.app.rec.as_ref().unwrap().request_stop();
+                    h.wait_for("la grabación se cierra", 20, |a| !a.rec_active());
+                    let aviso = h.app.notice.clone().unwrap_or_default();
+                    assert!(aviso.contains("Grabación guardada"), "aviso: {aviso}");
+                    let dir = tmp2.join("grabaciones").join("Set");
+                    let wavs: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).filter(|e| e.path().extension().map(|x| x == "wav").unwrap_or(false)).collect();
+                    assert!(!wavs.is_empty(), "hay archivos WAV en {}", dir.display());
+                    let n0 = std::fs::metadata(wavs[0].path()).unwrap().len() / 3; // 24 bits mono
+                    assert!(n0 > 48_000 * 3, "dura más de 3 s: {n0}");
+                    let bad_b = sh.late.load(Relaxed) + sh.errors.load(Relaxed) + sh.over_budget.load(Relaxed);
+                    assert_eq!(bad_a, bad_b, "grabar de verdad no provoca incidencias en la reproducción");
+                    eprintln!("[ui] grabación real OK: {} archivos, {} fotogramas", wavs.len(), n0);
+                    h.app.enter_live(sl, 0, false, None);
+                    h.wait_for("el directo cargado otra vez", 90, |a| a.live.as_ref().map(|l| l.loaded && l.want.is_none()).unwrap_or(false));
+                }
+                h.app.live_play_pause();
+                h.app.lib.audio.record_device.clear();
+                h.app.notice = None;
                 h.app.exit_live();
                 h.frames(10, "salida del directo");
             }

@@ -46,6 +46,21 @@ enum Cmd {
     },
     /// Reproduce archivos WAV por los canales que indiques.
     Play(PlayArgs),
+    /// Graba todas las entradas del dispositivo (un WAV por canal) durante unos segundos. Con --con-tono suena
+    /// a la vez un tono por las salidas, para comprobar que grabar no estropea la reproducción.
+    Record {
+        #[command(flatten)]
+        dev: DevArgs,
+        /// Carpeta donde crear la grabación.
+        #[arg(long, default_value = "grabaciones-prueba")]
+        dir: PathBuf,
+        /// Segundos a grabar.
+        #[arg(long, default_value_t = 10)]
+        secs: u64,
+        /// Reproduce un tono por las salidas mientras se graba.
+        #[arg(long)]
+        con_tono: bool,
+    },
     /// Prueba de estrés: cambia de programa en caliente varias veces por segundo mientras suena
     /// (en silencio) y cuenta cortes. Comprueba que cambiar de canción no estropea el audio.
     SwapStress {
@@ -363,6 +378,54 @@ fn main() -> Result<()> {
             println!("Suena un tono de 440 Hz en cada canal, {secs} s cada uno (canal 1 primero). Hace una sola pasada y termina; Q para salir antes.");
             let duration = p.shared.total_frames.load(Relaxed) as f64 / p.shared.sample_rate as f64 + 0.5;
             run(p, Some(duration), None, true)
+        }
+        Cmd::Record { dev, dir, secs, con_tono } => {
+            use stagedeck_engine::recorder::{RecStatus, Recorder, RecorderOptions, State};
+            let rate = dev.rate.unwrap_or(48_000);
+            let n_in = stagedeck_engine::recorder::input_channels(dev.host.as_deref(), dev.device.as_deref(), rate)?;
+            println!("La entrada ofrece {n_in} canales a {rate} Hz.");
+            let player = if con_tono {
+                let mut o = opts(&dev, Some(rate));
+                if o.channels.is_none() {
+                    o.channels = Some(devices::max_channels(o.host.as_deref(), o.device.as_deref(), rate)?);
+                }
+                let p = Player::start(&o, vec![], None, Some(secs as f64 + 5.0), false, 0, false)?;
+                print_info(&p);
+                Some(p)
+            } else {
+                None
+            };
+            let mut rec = Recorder::start(RecorderOptions {
+                host: dev.host.clone(),
+                device: dev.device.clone(),
+                rate,
+                root: dir,
+                title: "Prueba".into(),
+            })?;
+            let st: std::sync::Arc<RecStatus> = rec.status.clone();
+            let t0 = Instant::now();
+            while t0.elapsed() < Duration::from_secs(secs) && !matches!(st.state(), State::Failed) {
+                std::thread::sleep(Duration::from_secs(1));
+                let peaks: Vec<String> = (0..st.channels.load(Relaxed) as usize).map(|c| format!("{:.2}", st.take_peak(c))).collect();
+                println!(
+                    "{:?} · {:.1} s · {} canales · perdido {} · picos [{}]",
+                    st.state(),
+                    st.seconds(),
+                    st.channels.load(Relaxed),
+                    st.lost_frames.load(Relaxed),
+                    peaks.join(" ")
+                );
+            }
+            let ok = rec.stop_and_wait(Duration::from_secs(10));
+            println!("Parada: {:?} (cerrada a tiempo: {ok}). Carpeta: {}", st.state(), st.dir().display());
+            if !st.message().is_empty() {
+                println!("Mensaje: {}", st.message());
+            }
+            if let Some(p) = player {
+                let bad = p.shared.late.load(Relaxed) + p.shared.errors.load(Relaxed) + p.shared.over_budget.load(Relaxed);
+                println!("Reproducción durante la grabación: {bad} incidencias (0 = grabar no la afectó).");
+            }
+            Ok(())
         }
         Cmd::SwapStress { dev, secs, every_ms } => {
             let rate = dev.rate.unwrap_or(48_000);

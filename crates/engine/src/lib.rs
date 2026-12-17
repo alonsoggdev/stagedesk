@@ -9,6 +9,8 @@ pub mod devices;
 #[cfg(not(target_os = "android"))]
 pub mod midi;
 pub mod player;
+#[cfg(not(target_os = "android"))]
+pub mod recorder;
 pub mod stretch;
 pub mod testgen;
 pub mod wav;
